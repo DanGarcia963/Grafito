@@ -54,6 +54,14 @@ const COLORES: Record<PrensaGrafito, string> = {
   Polymaster: '#eab308',
 };
 const COLOR_EXCESO = '#dc2626';
+const COLOR_ALERTA = '#b45309';
+const UMBRAL_ALERTA = 7;
+const UMBRAL_ROJO = 9;
+// El límite histórico de 10 vueltas permanece intacto. Los nuevos umbrales son visuales.
+const esRojo = (vuelta: number | null) => vuelta != null && vuelta >= UMBRAL_ROJO;
+const esAlerta = (vuelta: number | null) => vuelta != null && vuelta >= UMBRAL_ALERTA && vuelta < UMBRAL_ROJO;
+const colorAnillo = (registro: AnilloVuelta) =>
+  esRojo(registro.maxVuelta) ? COLOR_EXCESO : COLORES[registro.prensa];
 const COLOR_AGUA_ESTIMADA = '#dbeafe';
 const BORDE_AGUA_ESTIMADA = '#bfdbfe';
 const n = (valor: number, digitos = 0) => new Intl.NumberFormat('es-MX', {
@@ -85,14 +93,14 @@ function IndicadorAnillos({ elementos, etapa }: {
           const perimetro = 2 * Math.PI * radio;
           const porcentaje = registro.maxVuelta == null ? 0 :
             Math.min(registro.maxVuelta / registro.limite, 1);
-          const color = registro.excedida ? COLOR_EXCESO : COLORES[registro.prensa];
+          const color = colorAnillo(registro);
           const resaltado = activa === registro.prensa;
           const atenuado = activa != null && !resaltado;
           const descripcion = registro.prensa + ', ' + etapa +
             ': ' + (registro.maxVuelta == null ? 'sin vuelta registrada' :
               'vuelta máxima ' + registro.maxVuelta + ' de ' + registro.limite) +
             ', ' + n(registro.kg, 2) + ' kilogramos. ' +
-            (registro.excedida ? 'Supera el límite. ' : '') +
+            (registro.excedida ? 'Supera el límite de 10 vueltas. ' : esRojo(registro.maxVuelta) ? 'Alerta crítica desde la vuelta 9. ' : esAlerta(registro.maxVuelta) ? 'Alerta preventiva desde la vuelta 7. ' : '') +
             'Pulsa para ' + (seleccion === registro.prensa ? 'deseleccionar' : 'seleccionar') + '.';
           return <g key={registro.prensa}
             role="button" tabIndex={0}
@@ -128,7 +136,7 @@ function IndicadorAnillos({ elementos, etapa }: {
           <text x={centro} y={centro - 22} textAnchor="middle" fontSize="10"
             fill="#64748b" pointerEvents="none">{detalle.prensa}</text>
           <text x={centro} y={centro + 11} textAnchor="middle" fontSize="27"
-            fontWeight="700" fill={detalle.excedida ? COLOR_EXCESO : COLORES[detalle.prensa]}
+            fontWeight="700" fill={colorAnillo(detalle)}
             pointerEvents="none">{detalle.maxVuelta ?? '—'}</text>
           <text x={centro} y={centro + 29} textAnchor="middle" fontSize="10"
             fill="#64748b" pointerEvents="none">de {detalle.limite} vueltas</text>
@@ -158,16 +166,20 @@ function IndicadorAnillos({ elementos, etapa }: {
             (resaltado ? 'border-emerald-300 bg-emerald-50' : 'border-transparent bg-white hover:bg-slate-100')}>
           <span className="flex min-w-0 items-center gap-2 font-semibold text-slate-700">
             <span className="h-2.5 w-2.5 shrink-0 rounded-full"
-              style={{ backgroundColor: e.excedida ? COLOR_EXCESO : COLORES[e.prensa] }}/>
+              style={{ backgroundColor: colorAnillo(e) }}/>
             <span className="truncate">{e.prensa}</span>
           </span>
           <span className={'whitespace-nowrap font-semibold tabular-nums ' +
-            (e.excedida ? 'text-red-700' : 'text-[#173e35]')}>
+            (esRojo(e.maxVuelta) ? 'text-red-700' : esAlerta(e.maxVuelta) ? 'text-amber-700' : 'text-[#173e35]')}>
             {e.maxVuelta == null ? 'Sin dato' : e.maxVuelta + ' / 10'}
           </span>
           <span className="min-w-[72px] whitespace-nowrap text-right tabular-nums text-slate-500">
             {n(e.kg, 2)} kg
           </span>
+          {(esAlerta(e.maxVuelta) || esRojo(e.maxVuelta)) && <span className={'col-span-3 flex items-center gap-1 text-[10px] font-bold ' +
+            (esRojo(e.maxVuelta) ? 'text-red-700' : 'text-amber-700')}>
+            <AlertTriangle size={12}/> {esRojo(e.maxVuelta) ? 'Alerta crítica · vuelta 9+' : 'Alerta preventiva · vuelta 7+'}
+          </span>}
         </button>;
       })}
     </div>
@@ -176,19 +188,21 @@ function IndicadorAnillos({ elementos, etapa }: {
         <div className="flex items-center justify-between gap-2">
           <span className="flex items-center gap-2 text-xs font-bold text-[#173e35]">
             <span className="h-2.5 w-2.5 rounded-full" style={{
-              backgroundColor: detalle.excedida ? COLOR_EXCESO : COLORES[detalle.prensa],
+              backgroundColor: colorAnillo(detalle),
             }}/>
             {detalle.prensa}
           </span>
-          {detalle.excedida && <span className="rounded bg-red-50 px-2 py-1 text-[10px] font-semibold text-red-700">
-            Excede 10 vueltas
-          </span>}
+          {esRojo(detalle.maxVuelta) ? <span className="rounded bg-red-50 px-2 py-1 text-[10px] font-semibold text-red-700">
+            {detalle.excedida ? 'Crítica · excede 10 vueltas' : 'Crítica · vuelta 9+'}
+          </span> : esAlerta(detalle.maxVuelta) ? <span className="rounded bg-amber-50 px-2 py-1 text-[10px] font-semibold text-amber-800">
+            Preventiva · vuelta 7+
+          </span> : null}
           {seleccion && <button type="button" onClick={() => { setSeleccion(null); setEncima(null); }}
             className="text-[10px] text-slate-500 underline hover:text-slate-800">Limpiar selección</button>}
         </div>
         <div className="mt-2 grid grid-cols-2 gap-2 text-xs">
           <span className="text-slate-500">Material: <strong className="text-[#173e35]">{n(detalle.kg, 2)} kg</strong></span>
-          <span className="text-slate-500">Vuelta máxima: <strong className={detalle.excedida ? 'text-red-700' : 'text-[#173e35]'}>
+          <span className="text-slate-500">Vuelta máxima: <strong className={esRojo(detalle.maxVuelta) ? 'text-red-700' : esAlerta(detalle.maxVuelta) ? 'text-amber-700' : 'text-[#173e35]'}>
             {detalle.maxVuelta ?? 'Sin registro'} / 10</strong></span>
         </div>
         <p className="mt-2 text-[11px] leading-4 text-slate-600">
@@ -213,7 +227,10 @@ export default function PortalGraficasGrafito({ graficas }: { graficas: Graficas
   })), [graficas]);
   const totalSinVuelta = ETAPAS.reduce((total, etapa) => total + (graficas.sinVueltaKg[etapa.id] ?? 0), 0);
   const totalSinPrensa = ETAPAS.reduce((total, etapa) => total + (graficas.sinPrensaKg[etapa.id] ?? 0), 0);
-  const exceso = graficas.anillosVueltas.filter(a => a.excedida && a.etapa !== 'PROCESANDO');
+  const anillosVisibles = graficas.anillosVueltas.filter(a => a.etapa === 'SUCIO' || a.etapa === 'LIBERADO');
+  const exceso = anillosVisibles.filter(a => a.excedida);
+  const criticos = anillosVisibles.filter(a => esRojo(a.maxVuelta));
+  const alertas = anillosVisibles.filter(a => esAlerta(a.maxVuelta));
   const estadoColores: Record<string, string> = { SUCIO: '#d6a150', LIBERADO: '#16916f' };
   const desgloseEstado = graficas.estadoActualPorPrensa.filter(dato => dato.clave !== 'PROCESANDO').map(dato => {
     const esSucio = dato.clave === 'SUCIO';
@@ -412,7 +429,7 @@ export default function PortalGraficasGrafito({ graficas }: { graficas: Graficas
       <p className="mt-1 max-w-4xl text-xs leading-5 text-slate-500">
         Cada gráfico muestra tres anillos concéntricos: Fagor (azul), Forgemaster (verde) y Polymaster (amarillo).
         Cada anillo refleja la <strong>vuelta máxima registrada</strong> de material con masa en esa etapa.
-        El máximo permitido es 10; si se registra la vuelta 11 o mayor, el anillo se vuelve rojo.
+        Desde la vuelta 7 se muestra una alerta preventiva; desde la 9, el aro de la prensa se vuelve rojo. El límite de referencia sigue siendo 10 vueltas.
       </p>
       <div className="mt-5 flex flex-wrap gap-x-5 gap-y-2 text-xs text-slate-600">
         {PRENSAS.map(prensa => <div key={prensa} className="flex items-center gap-2">
@@ -421,7 +438,11 @@ export default function PortalGraficasGrafito({ graficas }: { graficas: Graficas
         </div>)}
         <div className="flex items-center gap-2">
           <span className="inline-block h-3 w-3 rounded-full" style={{ background: COLOR_EXCESO }}/>
-          Límite excedido
+          Crítica desde vuelta 9
+        </div>
+        <div className="flex items-center gap-2">
+          <AlertTriangle size={14} color={COLOR_ALERTA}/>
+          Alerta preventiva desde vuelta 7
         </div>
       </div>
       <div className="mt-6 grid gap-4 lg:grid-cols-2">
@@ -439,14 +460,22 @@ export default function PortalGraficasGrafito({ graficas }: { graficas: Graficas
           </div>
         </article>)}
       </div>
-      {(exceso.length > 0 || totalSinVuelta > 0 || totalSinPrensa > 0 ||
+      {(criticos.length > 0 || alertas.length > 0 || totalSinVuelta > 0 || totalSinPrensa > 0 ||
         graficas.lotesConSaldoNegativo > 0) &&
         <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs leading-6 text-amber-900">
           <div className="mb-1 flex items-center gap-2 font-bold">
             <AlertTriangle size={16}/> Avisos de trazabilidad
           </div>
+          {alertas.length > 0 && <p className="font-semibold text-amber-800">
+            Alerta preventiva (vueltas 7–8): {alertas.map(a => a.prensa + ' (' + a.etapa.toLowerCase() +
+              ', vuelta ' + a.maxVuelta + ')').join('; ')}.
+          </p>}
+          {criticos.length > 0 && <p className="font-semibold text-red-700">
+            Alerta crítica (vuelta 9 o superior): {criticos.map(a => a.prensa + ' (' + a.etapa.toLowerCase() +
+              ', vuelta ' + a.maxVuelta + ')').join('; ')}.
+          </p>}
           {exceso.length > 0 && <p>
-            Superan las 10 vueltas: {exceso.map(a => a.prensa + ' (' + a.etapa.toLowerCase() +
+            Superan el límite de 10 vueltas: {exceso.map(a => a.prensa + ' (' + a.etapa.toLowerCase() +
               ', vuelta ' + a.maxVuelta + ')').join('; ')}.
           </p>}
           {totalSinVuelta > 0 && <p>
