@@ -1781,6 +1781,9 @@ return (
           </div>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-6">
             {([
+              ['Total con material', resumenContenedores.OCUPADOS_TOTAL ?? 0, 'text-emerald-300'],
+              ['Total vacíos', resumenContenedores.VACIOS_TOTAL ?? 0, 'text-sky-300'],
+              ['Sin conciliación física', resumenContenedores.PENDIENTE_CONCILIACION ?? 0, 'text-amber-300'],
               ['Llenos', resumenContenedores.LLENO ?? 0, 'text-cyan-300'],
               ['Parciales', resumenContenedores.PARCIAL ?? 0, 'text-indigo-300'],
               ['Checklist inicial pendiente', resumenContenedores.PENDIENTE_CHECKLIST ?? 0, 'text-amber-300'],
