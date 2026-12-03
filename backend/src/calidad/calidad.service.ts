@@ -1684,6 +1684,12 @@ export class CalidadService {
       });
       if (!ocupacion)
         throw new ConflictException('Contenedor sin registro físico; concílialo antes de autorizar limpieza.');
+      const usoMasReciente = await tx.inventario_contenedores.findFirst({
+        where: { codigo: { equals: codigo, mode: 'insensitive' } },
+        orderBy: { id: 'desc' },
+      });
+      if (usoMasReciente?.id !== ocupacion.id)
+        throw new ConflictException('Este envase ya fue rellenado o reasignado a otro lote.');
       await tx.$queryRaw`SELECT id FROM inventario_contenedores WHERE id=${ocupacion.id} FOR UPDATE`;
       const ultimo = await tx.contenedor_movimientos.findFirst({
         where: { contenedor_id: ocupacion.id, tipo: { in: ['CONSUMO','DESPACHO'] } },
