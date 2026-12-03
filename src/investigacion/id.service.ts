@@ -137,6 +137,8 @@ if (!v) throw new BadRequestException(`Viabilidad no encontrada o inactiva para 
   const result=await this.prisma.$transaction(async tx=>{
    await this.bloquear(tx,id,u);
    const m=await this.muestra(tx,id,u),ciclo=m.id_ejecuciones.at(-1)?.ciclo??1;
+   if(m.id_flujo_estructurado)
+    throw new BadRequestException('Las muestras comerciales utilizan únicamente caracterización preliminar, procesamiento y caracterización final.');
    const anteriores=m.id_ejecuciones.filter(p=>p.ciclo===ciclo);
    const nuevo=body.nuevoCiclo===true;
    if(nuevo&&!['APROBADO','RECHAZADO'].includes(m.estado_Muestra))throw new BadRequestException('Finaliza el ciclo antes de abrir otro');
@@ -236,10 +238,13 @@ if (!v) throw new BadRequestException(`Viabilidad no encontrada o inactiva para 
    if(['APROBADO','RECHAZADO'].includes(m.estado_Muestra))throw new BadRequestException('Ciclo ya finalizado');
    if(m.id_flujo_estructurado&&(!m.id_analisis_preliminar||!m.id_procesamiento||!m.id_analisis_final))throw new BadRequestException('Completa caracterización preliminar, procesamiento y caracterización final antes de dictaminar');
    const ciclo=m.id_ejecuciones.at(-1)?.ciclo,lista=m.id_ejecuciones.filter(p=>p.ciclo===ciclo);
-   if(!lista.length||lista.some(p=>!p.fin))throw new BadRequestException('Completa todos los procesos');
+   // Muestras comerciales estructuradas siguen 3 etapas, sin plan paralelo
+   // de id_ejecuciones. El historial legacy permanece consultable.
+   if(!m.id_flujo_estructurado && (!lista.length||lista.some(p=>!p.fin)))
+    throw new BadRequestException('Completa todos los procesos');
    await tx.muestras.update({where:{id_Muestra:id},data:{estado_Muestra:body.dictamen as muestras_estado_Muestra}});
    await this.tiempos.transicion(tx,this.ctx(id),null);
-   await this.tiempos.evento(tx,this.ctx(id),ciclo!,'FIN_ANALISIS',{dictamen:body.dictamen,observaciones:body.observaciones?texto(body.observaciones,4000):null,usuario:u.usuario});return {success:true};
+   await this.tiempos.evento(tx,this.ctx(id),ciclo??1,'FIN_ANALISIS',{dictamen:body.dictamen,observaciones:body.observaciones?texto(body.observaciones,4000):null,usuario:u.usuario});return {success:true};
   });this.avisar(id);return r;
  }
  async reporte(q:{desde?:string;hasta?:string;pagina?:string}){
