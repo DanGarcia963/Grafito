@@ -1013,14 +1013,21 @@ export class ProductionService {
     ]);
     return { success: true, productos, personas, ubicaciones };
   }
-  async stock() {
-    return { success: true, data: await existencias(this.prisma) };
+  async stock(ovId?: string) {
+    if (!ovId) return { success: true, data: await existencias(this.prisma) };
+    const id = idValido(ovId);
+    const ov = await this.prisma.crm_ordenes_venta.findUnique({ where: { id } });
+    if (!ov || ov.estado !== 'CONFIRMADA')
+      throw new BadRequestException('Selecciona una OV confirmada.');
+    // Incluye exclusivamente material propio o material de este cliente/OV.
+    return { success: true, data: await existencias(this.prisma, ov) };
   }
   async crearOrden(b: any, u: Usuario) {
+    const ventaId = b.orden_venta_id ? idValido(b.orden_venta_id) : undefined;
     return {
       success: true,
       data: await this.prisma.$transaction((tx) =>
-        crearOrdenProduccion(tx, b, u),
+        crearOrdenProduccion(tx, b, u, ventaId),
       ),
     };
   }
