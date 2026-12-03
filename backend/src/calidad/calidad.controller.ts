@@ -203,7 +203,7 @@ export class CalidadController {
     return await this.calidadService.crearLoteConChecklist(body);
   }
 
-  @Areas('calidad')
+  @Areas('calidad', 'produccion')
   @Get('contenedores-grafito')
   obtenerContenedoresGrafito() {
     return this.calidadService.obtenerContenedoresGrafito();
