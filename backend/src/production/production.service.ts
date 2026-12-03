@@ -1492,6 +1492,70 @@ export class ProductionService {
         throw new BadRequestException(
           'Registra cada contenedor y su peso real para descargar el producto obtenido',
         );
+      // Cada código identifica el MISMO envase físico durante sus ciclos.
+      // El registro inventario_contenedores sigue siendo la ocupación material
+      // del envase en ese lote. No se permiten envases nuevos/sin limpiar
+      // al descargar Grafito, ni reutilizar envases despachados al cliente.
+      const reutilizaciones = new Map<string, { anteriorId: number; raizId: number }>();
+      if (op.linea_Produccion?.trim().toUpperCase() === 'GRAFITO' &&
+          op.unidad === 'Kilogramos' && Array.isArray(contenedores)) {
+        for (const envase of [...contenedores].sort((a:any,b:any) =>
+          String(a.codigo).localeCompare(String(b.codigo)))) {
+          const codigo = String(envase.codigo ?? '').trim().toUpperCase();
+          await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${'envase:' + codigo}))::text`;
+          const ocupaciones = await tx.inventario_contenedores.findMany({
+            where: { codigo: { equals: codigo, mode: 'insensitive' } },
+            orderBy: { id: 'desc' },
+          });
+          const anterior = ocupaciones[0];
+          if (!anterior || ocupaciones.some(x => x.saldo_kg.gt(0)) ||
+              !anterior.saldo_kg.isZero() || anterior.estado !== 'AGOTADO') {
+            throw new ConflictException('El contenedor ' + codigo +
+              ' no está vacío y disponible en el inventario físico.');
+          }
+          await tx.$queryRaw`SELECT id FROM inventario_contenedores WHERE id=${anterior.id} FOR UPDATE`;
+          const ultimo = await tx.contenedor_movimientos.findFirst({
+            where: { contenedor_id: anterior.id, tipo: { in: ['CONSUMO','DESPACHO'] } },
+            orderBy: { id: 'desc' },
+          });
+          if (ultimo?.tipo !== 'CONSUMO')
+            throw new ConflictException('El contenedor ' + codigo +
+              ' no consta como vaciado en un tanque (o ya salió en una entrega).');
+          const materialAnterior = await tx.lotes_inventario.findUnique({
+            where: { id: anterior.lote_inventario_id },
+            select: { propietario_id: true, especificaciones: true },
+          });
+          if (materialAnterior?.propietario_id != null &&
+              materialAnterior.propietario_id !== cliente)
+            throw new ConflictException('El contenedor ' + codigo + ' pertenece a otro cliente.');
+          const historial = (materialAnterior?.especificaciones as any)?.contenedores;
+          const ficha = Array.isArray(historial)
+            ? historial.find((x:any) => String(x.codigo??'').trim().toUpperCase()===codigo)
+            : null;
+          if (ficha?.estado_limpieza !== 'LIMPIO' ||
+              ficha?.revision_relleno?.resultado !== 'APROBADO') {
+            throw new ConflictException('El contenedor ' + codigo +
+              ' necesita limpieza e inspección de Calidad aprobada antes del rellenado.');
+          }
+          const raiz = Number(ficha?.contenedor_fisico_raiz_id);
+          reutilizaciones.set(codigo, {
+            anteriorId: anterior.id,
+            raizId: Number.isSafeInteger(raiz) && raiz > 0 ? raiz : anterior.id,
+          });
+        }
+      }
+      const especificacionesTrazables = reutilizaciones.size
+        ? {
+            ...(especificaciones ?? {}),
+            contenedores: (contenedores as any[]).map((envase:any) => ({
+              ...envase,
+              origen_contenedor_id: reutilizaciones.get(String(envase.codigo).trim().toUpperCase())!.anteriorId,
+              contenedor_fisico_raiz_id: reutilizaciones.get(String(envase.codigo).trim().toUpperCase())!.raizId,
+              // El nuevo contenido obliga a una nueva limpieza tras vaciarlo.
+              estado_limpieza: 'SUCIO',
+            })),
+          } as Prisma.InputJsonObject
+        : especificaciones;
       const material = await tx.lotes_inventario.create({
         data: {
           folio: `PT-${lote.no_Lote}`,
@@ -1504,7 +1568,7 @@ export class ProductionService {
             : cliente
               ? 'REGENERADO'
               : 'TERMINADO',
-          especificaciones,
+          especificaciones: especificacionesTrazables,
           origen: 'PRODUCCION',
           lote_produccion_id: id,
         },
@@ -1539,6 +1603,10 @@ export class ProductionService {
             data: {
               contenedor_id: item.id, movimiento_inventario_id: entradaProduccion.id_Movi_Invent,
               tipo: 'PRODUCCION', cantidad: kg, actor: u.usuario,
+              observaciones: reutilizaciones.has(codigo.toUpperCase())
+                ? 'Relleno del mismo envase físico. Ocupación anterior: ' +
+                  reutilizaciones.get(codigo.toUpperCase())!.anteriorId
+                : null,
             },
           });
         }
