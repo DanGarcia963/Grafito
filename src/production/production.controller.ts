@@ -23,8 +23,8 @@ export class ProductionController {
   @Areas('produccion', 'calidad', 'ventas') @Get('catalogos') catalogos() {
     return this.productionService.catalogos();
   }
-  @Areas('produccion') @Get('existencias') stock() {
-    return this.productionService.stock();
+  @Areas('produccion') @Get('existencias') stock(@Query('ovId') ovId?: string) {
+    return this.productionService.stock(ovId);
   }
   @Areas('produccion')
   @Get('ordenes-venta-disponibles')
