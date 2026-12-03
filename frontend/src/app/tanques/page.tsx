@@ -1450,8 +1450,8 @@ export default function TanquesPage() {
                 {form.tipo === "recepcion" && (
                   <>
                     <p>
-                      La recepción crea una muestra para Calidad. El material
-                      queda en cuarentena hasta su dictamen.
+                      La recepción registra el material y sus contenedores sin crear una muestra.
+                      El material queda en cuarentena hasta completar el checklist de llegada sin incidencias.
                     </p>
                     <label>
                       Folio de recepción
