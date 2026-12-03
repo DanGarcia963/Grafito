@@ -206,8 +206,8 @@ export async function crearOrdenProduccion(
     : null;
   if (ventaId && !ov)
     throw new NotFoundException('Orden de venta no encontrada');
-  if (ov?.estado === 'CANCELADA')
-    throw new ConflictException('Venta cancelada');
+  if (ov && ov.estado !== 'CONFIRMADA')
+    throw new ConflictException('La OV debe estar confirmada para reservar su material.');
   const anterior = await tx.ordenes_produccion.findUnique({
     where: { no_Orden_Produc: folio },
   });
