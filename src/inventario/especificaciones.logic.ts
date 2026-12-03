@@ -162,14 +162,11 @@ export function aptitudMaterial(l: {
     calidad === 'LIBERADO' &&
     !['SUCIO', 'FUERA_DE_ESPECIFICACION', 'RESIDUO'].includes(l.condicion);
   const rechazado = ['RECHAZADO', 'BLOQUEADO'].includes(calidad ?? '');
-  // Una muestra inicial existente y todavía pendiente no autoriza a consumir
-  // el lote recibido. El archivo histórico sin muestra permanece sujeto a
-  // conciliación física y al resto de restricciones.
-  const iniciales = l.muestras?.filter(m => m.categoria_Muestra === 'MUESTRA_INICIAL') ?? [];
-  const faltaDictamenInicial = l.origen === 'RECEPCION' && iniciales.length > 0 &&
-    !iniciales.some(m => m.estado_Muestra === 'APROBADO');
+  // RECEPCION: un checklist COMPLETADO + autorización de ingreso LIBERADO
+  // habilitan regeneración sin exigir la creación de una muestra inicial.
   const materiaPorRegenerar =
-    l.condicion === 'SUCIO' && !rechazado && checklistRecepcionAprobado && !faltaDictamenInicial;
+    l.condicion === 'SUCIO' && !rechazado && checklistRecepcionAprobado &&
+    (l.origen !== 'RECEPCION' || calidad === 'LIBERADO');
   const fueraDeEspecificacion =
     l.condicion === 'FUERA_DE_ESPECIFICACION' &&
     ['RECHAZADO', 'FUERA_DE_ESPECIFICACION'].includes(calidad ?? '') &&
