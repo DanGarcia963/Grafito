@@ -1,5 +1,6 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { pedir } from "@/utils/api";
 
 type Config = {
   campos?: {
@@ -22,6 +23,17 @@ export default function EspecificacionesMaterial({
   contenedoresObligatorios?: boolean;
   productoTerminado?: boolean;
 }) {
+  const [elegibles, setElegibles] = useState<{ codigo: string; estado: string }[]>([]);
+  const [errorContenedores, setErrorContenedores] = useState("");
+  const requiereReutilizacion = productoTerminado && contenedoresObligatorios;
+  useEffect(() => {
+    if (!requiereReutilizacion) return;
+    pedir("/api/calidad/contenedores-grafito", undefined, "GET")
+      .then((r) => setElegibles((r.result ?? [])
+        .filter((c: any) => c.estado === "LISTO_PARA_RELLENAR" && c.trazabilidad_fisica)
+        .map((c: any) => ({ codigo: c.codigo, estado: c.estado }))))
+      .catch((e) => setErrorContenedores(e instanceof Error ? e.message : String(e)));
+  }, [requiereReutilizacion]);
   const [atributos, setAtributos] = useState<Record<string, string>>({});
   const [contenedores, setContenedores] = useState<
     { codigo: string; peso_kg: string }[]
@@ -61,9 +73,29 @@ export default function EspecificacionesMaterial({
               ? "Registra los contenedores que realmente salieron del proceso y el peso de cada uno. Su suma debe coincidir con la cantidad obtenida; puede ser menor que la carga al tanque."
               : "Registra el peso real de cada contenedor en kg. Su suma debe coincidir con la cantidad total. El saldo de inventario se calcula con los movimientos registrados."}
           </p>
+          {requiereReutilizacion && <p className="text-sm text-amber-700">
+            Selecciona únicamente envases que ya se vaciaron, limpiaron y aprobaron en el checklist de reutilización.
+            No se permite inventar códigos nuevos para un producto descargado.
+          </p>}
+          {errorContenedores && <p role="alert" className="text-red-700">{errorContenedores}</p>}
+          {requiereReutilizacion && !elegibles.length && <p className="text-amber-700">
+            No hay envases listos para rellenar. Revisa la pestaña Contenedores de Calidad.
+          </p>}
           {contenedores.map((c, i) => (
             <div key={i} className="flex flex-wrap gap-2">
-              <input
+              {requiereReutilizacion ? <select
+                aria-label={`Identificador contenedor ${i + 1}`}
+                required
+                className="border bg-transparent p-2"
+                value={c.codigo}
+                onChange={(e) => setContenedores(contenedores.map((x,j) =>
+                  j === i ? { ...x, codigo: e.target.value } : x))}>
+                <option value="">Selecciona envase vacío validado</option>
+                {elegibles.map((item) => <option key={item.codigo} value={item.codigo}
+                  disabled={contenedores.some((x,j) => j !== i && x.codigo === item.codigo)}>
+                  {item.codigo}
+                </option>)}
+              </select> : <input
                 aria-label={`Identificador contenedor ${i + 1}`}
                 placeholder="Identificador"
                 required
@@ -77,7 +109,7 @@ export default function EspecificacionesMaterial({
                     ),
                   )
                 }
-              />
+              />}
               <input
                 aria-label={`Peso kg contenedor ${i + 1}`}
                 placeholder="Peso kg"
@@ -117,12 +149,12 @@ export default function EspecificacionesMaterial({
           </p>
           <button
             type="button"
-            disabled={contenedores.length >= 500}
+            disabled={contenedores.length >= 500 || (requiereReutilizacion && contenedores.length >= elegibles.length)}
             className="border p-2 rounded"
             onClick={() =>
               setContenedores([
                 ...contenedores,
-                { codigo: `C${contenedores.length + 1}`, peso_kg: "" },
+                { codigo: requiereReutilizacion ? "" : `C${contenedores.length + 1}`, peso_kg: "" },
               ])
             }
           >
