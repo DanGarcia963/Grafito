@@ -11,27 +11,38 @@ export default function PlanProduccion({
   onClose: () => void;
 }) {
   const [reproceso, setReproceso] = useState(!venta || venta?.tipo_venta === "SERVICIO_REGENERACION");
+  const [ventaSeleccionada, setVentaSeleccionada] = useState("");
+  const [ventasDisponibles, setVentasDisponibles] = useState<any[]>([]);
   const [stock, setStock] = useState<any[]>([]),
     [cat, setCat] = useState<any>({ productos: [], personas: [] }),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
   useEffect(() => {
+    if (!venta) {
+      pedir("/api/produccion/ordenes-venta-disponibles", undefined, "GET")
+        .then((r) => setVentasDisponibles(r.data ?? []))
+        .catch((e) => setError(e instanceof Error ? e.message : String(e)));
+    }
+  }, [venta]);
+  useEffect(() => {
     Promise.all([
       pedir(
         venta
           ? `/api/ventas/crm/ordenes/${venta.id}/materiales`
-          : "/api/produccion/existencias",
+          : "/api/produccion/existencias" + (ventaSeleccionada ? `?ovId=${encodeURIComponent(ventaSeleccionada)}` : ""),
         undefined,
         "GET",
       ),
       pedir("/api/produccion/catalogos", undefined, "GET"),
     ])
       .then(([s, c]) => {
-        setStock(s.data);
+        // Una OP sin OV no debe ofrecer material ya comprometido
+        // comercialmente. Se vuelve visible al seleccionar su OV confirmada.
+        setStock(venta || ventaSeleccionada ? s.data : (s.data ?? []).filter((item: any) => !item.orden_venta_id));
         setCat(c);
       })
       .catch((e) => setError(e.message));
-  }, [venta]);
+  }, [venta, ventaSeleccionada]);
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/70 p-4" role="presentation">
     <section role="dialog" aria-modal="true" aria-labelledby="titulo-crear-op" className="my-auto max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-xl border border-slate-300 bg-white p-5 text-slate-900 shadow-2xl">
@@ -87,6 +98,22 @@ export default function PlanProduccion({
             />
           </label>
           {!venta && (
+            <label>
+              OV relacionada (opcional)
+              <select name="orden_venta_id" value={ventaSeleccionada}
+                onChange={(e) => setVentaSeleccionada(e.target.value)} className="block w-full border p-2">
+                <option value="">OP independiente, sin reservar para una OV</option>
+                {ventasDisponibles.map((ov: any) => <option key={ov.id} value={ov.id}>
+                  {ov.folio} · {ov.cliente?.nombre} · {ov.producto?.nombre_Producto}
+                </option>)}
+              </select>
+              <span className="block text-xs text-slate-500">
+                Si el material fue registrado para una OV, selecciónala aquí antes de reservar.
+                El producto y el cliente quedan vinculados a esa misma orden.
+              </span>
+            </label>
+          )}
+          {!venta && !ventaSeleccionada && (
             <label>
               Producto{" "}
               <select required name="producto_id" className="border p-2">
