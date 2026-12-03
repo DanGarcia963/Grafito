@@ -36,7 +36,9 @@ export default function PlanProduccion({
       pedir("/api/produccion/catalogos", undefined, "GET"),
     ])
       .then(([s, c]) => {
-        setStock(s.data);
+        // Una OP sin OV no debe ofrecer material ya comprometido
+        // comercialmente. Se vuelve visible al seleccionar su OV confirmada.
+        setStock(venta || ventaSeleccionada ? s.data : (s.data ?? []).filter((item: any) => !item.orden_venta_id));
         setCat(c);
       })
       .catch((e) => setError(e.message));
