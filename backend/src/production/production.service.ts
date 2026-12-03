@@ -1757,28 +1757,12 @@ export class ProductionService {
             });
           }
         }
-        const muestra = await tx.muestras.create({
-          data: {
-            no_Muestra: esGrafitoPorPrensa
-              ? `MP-${recepcion.id}-G${indice + 1}`
-              : `MP-${folio}`,
-            fecha_Toma: new Date(),
-            Hora_Toma: new Date(),
-            area_Muestra: 'CALIDAD',
-            lote_inventario_id: lote.id,
-            producto_id: producto.id_Produc_Mater,
-            cliente_id: b.propiedad === 'DE_CLIENTE' ? remitente : null,
-          },
-        });
-        await this.tiempos.transicion(
-          tx,
-          { entidad: 'MUESTRA', entidad_id: muestra.id_Muestra },
-          'TRASLADO',
-        );
+        // La llegada registra material y contenedores, sin fabricar una muestra.
+        // El checklist de recepción es la autorización para su consumo posterior.
       }
       return recepcion;
     });
-    this.eventos.notificar('MUESTRA_CREADA', {});
+    this.eventos.notificar('INVENTARIO_CONTENEDORES_ACTUALIZADO', {});
     return { success: true, data };
   }
   async vincularVenta(id: number, b: any, u: Usuario) {
