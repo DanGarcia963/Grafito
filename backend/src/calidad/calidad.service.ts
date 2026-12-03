@@ -1571,10 +1571,52 @@ export class CalidadService {
       },
       orderBy: { creado_en: 'asc' },
     });
+    // No inferir envases vacíos mediante FIFO si ya hay un kardex por contenedor.
+    // El lote conserva los kg; el envase conserva su identidad por código y
+    // cada ocupación conserva su propio saldo en inventario_contenedores.
+    const ocupaciones = await this.prisma.inventario_contenedores.findMany({
+      where: { lote_inventario_id: { in: lotes.map(l => l.id) } },
+      orderBy: { id: 'desc' },
+    });
+    const ultimosEventos = ocupaciones.length
+      ? await this.prisma.contenedor_movimientos.findMany({
+          where: {
+            contenedor_id: { in: ocupaciones.map(c => c.id) },
+            tipo: { in: ['CONSUMO', 'DESPACHO'] },
+          },
+          orderBy: { id: 'desc' },
+        }) : [];
+    const ultimoPorContenedor = new Map<number,string>();
+    for (const evento of ultimosEventos)
+      if (!ultimoPorContenedor.has(evento.contenedor_id))
+        ultimoPorContenedor.set(evento.contenedor_id, evento.tipo);
+    const ocupacionPorClave = new Map(
+      ocupaciones.map(c => [c.lote_inventario_id + ':' + c.codigo.trim().toUpperCase(), c]),
+    );
     const candidatos = lotes.flatMap((lote) => {
       if (!this.esLoteGrafito(lote)) return [];
-      return this.detallesContenedoresLote(lote)
-        .map((contenedor) => ({ ...contenedor, placeholder: /^(S\/R|SIN NUMERO|SIN IDENTIFICAR|C[- ]?\d+|CONTENEDOR[- ]?\d+)$/i.test(contenedor.codigo) }));
+      return this.detallesContenedoresLote(lote).map((contenedor) => {
+        const ocupacion = ocupacionPorClave.get(lote.id + ':' + contenedor.codigo.trim().toUpperCase());
+        const saldo = ocupacion?.saldo_kg;
+        const ultimo = ocupacion ? ultimoPorContenedor.get(ocupacion.id) : null;
+        const estado = !ocupacion ? 'PENDIENTE_CONCILIACION'
+          : saldo!.gt(0) ? (ocupacion.estado === 'INCIDENCIA' ? 'INCIDENCIA'
+            : saldo!.lt(ocupacion.peso_inicial_kg) ? 'PARCIAL' : 'LLENO')
+          : ultimo === 'CONSUMO'
+            ? contenedor.estado_limpieza === 'LIMPIO'
+              ? contenedor.estado_revision === 'APROBADO'
+                ? 'LISTO_PARA_RELLENAR' : 'VACIO_LIMPIO'
+              : 'VACIO_SUCIO'
+            : 'FUERA_DE_PLANTA';
+        return {
+          ...contenedor,
+          estado,
+          saldo_kg: saldo?.toFixed(4) ?? contenedor.saldo_kg,
+          inventario_contenedor_id: ocupacion?.id ?? null,
+          trazabilidad_fisica: Boolean(ocupacion),
+          placeholder: /^(S\/R|SIN NUMERO|SIN IDENTIFICAR|C[- ]?\d+|CONTENEDOR[- ]?\d+)$/i.test(contenedor.codigo),
+        };
+      });
     });
     // Si un contenedor serializado reaparece en otro lote, conserva la instancia más reciente.
     const porIdentidad = new Map<string, (typeof candidatos)[number]>();
@@ -1598,6 +1640,9 @@ export class CalidadService {
       VACIO_SUCIOS: result.filter((c) => c.estado === 'VACIO_SUCIO').length,
       VACIO_LIMPIOS: result.filter((c) => c.estado === 'VACIO_LIMPIO').length,
       LISTO_PARA_RELLENAR: result.filter((c) => c.estado === 'LISTO_PARA_RELLENAR').length,
+      VACIOS_TOTAL: result.filter((c) => ['VACIO_SUCIO','VACIO_LIMPIO','LISTO_PARA_RELLENAR'].includes(c.estado)).length,
+      OCUPADOS_TOTAL: result.filter((c) => ['LLENO','PARCIAL'].includes(c.estado)).length,
+      PENDIENTE_CONCILIACION: result.filter((c) => c.estado === 'PENDIENTE_CONCILIACION').length,
     };
     return { success: true, result, resumen };
   }
@@ -1631,9 +1676,28 @@ export class CalidadService {
       if (!this.esLoteGrafito(lote))
         throw new BadRequestException('El lote no pertenece a grafito');
       const estados = this.detallesContenedoresLote(lote);
-      const estadoContenedor = estados.find((item) => item.codigo === codigo);
-      if (!estadoContenedor)
+      const estadoReconstruido = estados.find((item) => item.codigo === codigo);
+      if (!estadoReconstruido)
         throw new NotFoundException('Contenedor no encontrado en el lote');
+      const ocupacion = await tx.inventario_contenedores.findFirst({
+        where: { lote_inventario_id: id, codigo: { equals: codigo, mode: 'insensitive' } },
+      });
+      if (!ocupacion)
+        throw new ConflictException('Contenedor sin registro físico; concílialo antes de autorizar limpieza.');
+      await tx.$queryRaw`SELECT id FROM inventario_contenedores WHERE id=${ocupacion.id} FOR UPDATE`;
+      const ultimo = await tx.contenedor_movimientos.findFirst({
+        where: { contenedor_id: ocupacion.id, tipo: { in: ['CONSUMO','DESPACHO'] } },
+        orderBy: { id: 'desc' },
+      });
+      if (!ocupacion.saldo_kg.isZero() || ultimo?.tipo !== 'CONSUMO')
+        throw new ConflictException('Solo es posible limpiar/inspeccionar un contenedor físicamente vacío por consumo.');
+      const estadoContenedor = {
+        ...estadoReconstruido,
+        estado: estadoReconstruido.estado_limpieza === 'LIMPIO'
+          ? estadoReconstruido.estado_revision === 'APROBADO'
+            ? 'LISTO_PARA_RELLENAR' : 'VACIO_LIMPIO'
+          : 'VACIO_SUCIO',
+      };
       const especificaciones = lote.especificaciones as unknown as Record<string, any> | null;
       const lista = Array.isArray(especificaciones?.contenedores)
         ? [...especificaciones!.contenedores]
