@@ -209,10 +209,8 @@ export class CalidadService {
     // Para RECEPCION, el checklist físico es la única autorización de disponibilidad.
     // Un ensayo opcional posterior no revoca la autorización de contenedores.
     if (lote.origen === 'RECEPCION') return;
-    const checklistAprobado =
-      lote.origen !== 'RECEPCION' ||
-      lote.recepcion?.estado_checklist === 'COMPLETADO';
-    const liberar = dictamen === 'APROBADO' && checklistAprobado;
+    // RECEPCION ya se atendió arriba; esta vía se reserva para APERTURA.
+    const liberar = dictamen === 'APROBADO';
     const estado =
       dictamen === 'RECHAZADO' ? 'RECHAZADO' : liberar ? 'LIBERADO' : 'CUARENTENA';
     await tx.lotes_inventario.update({
