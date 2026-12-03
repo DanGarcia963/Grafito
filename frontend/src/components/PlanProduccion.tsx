@@ -115,7 +115,7 @@ export default function PlanProduccion({
           )}
           {!venta && !ventaSeleccionada && (
             <label>
-              Producto{" 
+              Producto{" "}
               <select required name="producto_id" className="border p-2">
                 <option value="">Selecciona</option>
                 {cat.productos.map((p: any) => (
