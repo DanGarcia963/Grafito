@@ -1816,10 +1816,36 @@ export class ProductionService {
         const detalles = (grupo.especificaciones as any)?.contenedores;
         if (producto.UM === 'Kilogramos' && Array.isArray(detalles)) {
           for (const envase of detalles) {
+            const codigo = String(envase.codigo).trim().toUpperCase();
+            await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${'envase:' + codigo}))::text`;
+            const ocupado = await tx.inventario_contenedores.findFirst({
+              where: {
+                codigo: { equals: codigo, mode: 'insensitive' },
+                saldo_kg: { gt: 0 },
+              },
+            });
+            if (ocupado) throw new ConflictException('El envase ' + codigo +
+              ' ya conserva material en otro lote; no se puede dar de alta como segundo envase.');
+            const ultimoUso = await tx.inventario_contenedores.findFirst({
+              where: { codigo: { equals: codigo, mode: 'insensitive' } },
+              orderBy: { id: 'desc' },
+            });
+            if (ultimoUso) {
+              const ultimoMovimiento = await tx.contenedor_movimientos.findFirst({
+                where: {
+                  contenedor_id: ultimoUso.id,
+                  tipo: { in: ['CONSUMO', 'DESPACHO'] },
+                },
+                orderBy: { id: 'desc' },
+              });
+              if (ultimoMovimiento?.tipo !== 'DESPACHO')
+                throw new ConflictException('El envase ' + codigo +
+                  ' ya está dentro de planta. No registres una segunda recepción; utiliza su trazabilidad.');
+            }
             const kg = new Prisma.Decimal(String(envase.peso_kg));
             const item = await tx.inventario_contenedores.create({
               data: {
-                lote_inventario_id: lote.id, codigo: String(envase.codigo),
+                lote_inventario_id: lote.id, codigo,
                 peso_inicial_kg: kg, saldo_kg: kg, ubicacion_id: ubicacion,
                 estado: 'POR_VERIFICAR',
               },
