@@ -222,6 +222,23 @@ export class ProductionService {
       existencias(this.prisma),
     ]);
 
+    // Los kg comerciales no identifican un envase. Se consulta el kardex
+    // individual y la reserva ACTIVA exclusiva de cada contenedor.
+    const inventariosProducto = ordenes.flatMap(op =>
+      op.lotes_produccion.flatMap(lp => lp.inventario_obtenido.map(li => li.id)));
+    const contenedoresProducto = inventariosProducto.length
+      ? await this.prisma.inventario_contenedores.findMany({
+          where: { lote_inventario_id: { in: inventariosProducto }, saldo_kg: { gt: 0 }, estado: 'VERIFICADO' },
+          orderBy: [{ lote_inventario_id: 'asc' }, { codigo: 'asc' }],
+        })
+      : [];
+    const reservadosFisicos = contenedoresProducto.length
+      ? await this.prisma.crm_ov_contenedores.findMany({
+          where: { contenedor_id: { in: contenedoresProducto.map(x => x.id) }, estado: 'ACTIVA' },
+          select: { contenedor_id: true, orden_venta_id: true },
+        })
+      : [];
+    const porEnvase = new Map(reservadosFisicos.map(x => [x.contenedor_id, x.orden_venta_id]));
     const candidatos = ordenes
       .map((op) => {
         const salidaLotes = op.lotes_produccion.flatMap((lote) =>
@@ -289,6 +306,11 @@ export class ProductionService {
               cantidad_asignada_desde_esta_op:
                 actual?.cantidad_producto_terminado ??
                 new Prisma.Decimal(0),
+              contenedores_asignados_desde_esta_op: contenedoresProducto
+                .filter(c => idsInventario.has(c.lote_inventario_id)
+                  && porEnvase.get(c.id) === ov.id)
+                .map(c => c.id),
+              tolerancia_entrega_kg: ov.tolerancia_entrega_kg,
               unidad: ov.unidad,
             };
           });
@@ -311,6 +333,16 @@ export class ProductionService {
           ),
           sobreasignada: cantidadAsignada.gt(cantidadProducida),
           lotes: salidaLotes,
+          contenedores_disponibles: contenedoresProducto
+            .filter(c => idsInventario.has(c.lote_inventario_id))
+            .map(c => ({
+              id: c.id,
+              codigo: c.codigo,
+              lote_inventario_id: c.lote_inventario_id,
+              saldo_kg: c.saldo_kg,
+              ubicacion_id: c.ubicacion_id,
+              reserva_ov_id: porEnvase.get(c.id) ?? null,
+            })),
           ventas_asignadas: op.ventas_asignadas.map((asignacion) => ({
             orden_venta_id: asignacion.orden_venta_id,
             folio: asignacion.orden_venta.folio,
