@@ -3,6 +3,10 @@
 **Estado:** cambios en código y SQL versionados; **NO EJECUTAR EN PRODUCCIÓN** hasta aplicar migración, realizar preflight y validar ensayos en staging.
 **Repositorio:** DanGarcia963/Grafito
 **Migración preparada:** `backend/prisma/actualizaciones/20261204_crm_multi_ov_contenedores_embarque.sql`
+**Pull requests preparados (DRAFT, NO FUSIONAR antes de la migración):**
+- Backend hacia `backend-deploy`: https://github.com/DanGarcia963/Grafito/pull/22
+- Frontend hacia `frontend-deploy`: https://github.com/DanGarcia963/Grafito/pull/23
+
 **Responsable:** persona con permisos de Supabase/PostgreSQL; no se ejecutaron comandos en la BD desde ChatGPT.
 
 ## 1. Problema y decisiones de dominio
