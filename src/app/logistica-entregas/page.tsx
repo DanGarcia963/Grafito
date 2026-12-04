@@ -190,6 +190,11 @@ export default function LogisticaEntregas() {
           <form className={box} onSubmit={e=>{
             const b=getForm(e);void ejecutar(()=>pedir('/api/logistica/entregas',b),'Entrega creada para su preparación.');}}>
             <h2 className="mb-3 flex items-center gap-2 font-bold text-[#173e35]"><PackageCheck size={19}/> Nueva entrega de OV</h2>
+            <p className="mb-3 text-xs text-slate-600">
+              Un mismo viaje puede llevar varias OV. Crea una entrega por OV y
+              asígnalas al mismo viaje programado: cada una conservará sus
+              contenedores, cantidades, manifiesto y acuse independientes.
+            </p>
             <div className="space-y-3">
               <label className="block text-xs font-semibold">Orden de venta
                 <select name="orden_venta_id" required className={field} defaultValue="">
@@ -217,7 +222,11 @@ export default function LogisticaEntregas() {
 
         {['logistica','almacen'].includes(area)&&<section className={box}>
           <h2 className="flex items-center gap-2 font-bold text-[#173e35]"><Package size={19}/> Preparación de entrega</h2>
-          <p className="mt-1 text-xs text-slate-500">Selecciona contenedores físicos verificados y liberados para la OV. La selección no genera una salida.</p>
+          <p className="mt-1 text-xs text-slate-500">
+            Solo aparecerán envases ya asignados a esta OV desde Producción cuando
+            sus lotes, muestra final, certificado y manifiesto estén completos.
+            La preparación reserva físicamente la carga; el inventario solo se descuenta al despachar.
+          </p>
           <select value={entregaSeleccionada??''} onChange={e=>void consultaCandidatos(e.target.value?Number(e.target.value):null)}
             className={field+' mt-3'} disabled={busy}>
             <option value="">Selecciona una entrega sin carga</option>
