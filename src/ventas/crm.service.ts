@@ -1962,22 +1962,41 @@ export class CrmService {
   async confirmar(id: number, b: any, u: Usuario) {
     const data = await this.prisma.$transaction(async (tx) => {
       const o = await bloquearOportunidad(tx, id, u);
-      const existente = await tx.crm_ordenes_venta.findUnique({
-        where: { oportunidad_id: id },
+      const cotizacionId = idValido(b.cotizacion_id);
+      const nuevaOrden = b.nueva_orden === true;
+      const solicitudId = nuevaOrden ? String(b.solicitud_id ?? '').trim() : null;
+      if (nuevaOrden && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(solicitudId!))
+        throw new BadRequestException('La nueva orden requiere una clave UUID de solicitud para evitar duplicados.');
+      // Idempotencia: reintentos de la MISMA solicitud regresan la OV previa.
+      if (solicitudId) {
+        const repetida = await tx.crm_ordenes_venta.findFirst({
+          where: { solicitud_id: solicitudId },
+        });
+        if (repetida) {
+          if (repetida.oportunidad_id !== id || repetida.cotizacion_id !== cotizacionId)
+            throw new ConflictException('La clave de solicitud ya pertenece a otra operación.');
+          return repetida;
+        }
+      }
+      const existente = await tx.crm_ordenes_venta.findFirst({
+        where: { oportunidad_id: id, estado: { not: 'CANCELADA' } },
+        orderBy: { id: 'desc' },
       });
-      if (existente) {
-        if (
-          existente.cotizacion_id !== idValido(b.cotizacion_id) ||
-          existente.estado === 'CANCELADA'
-        )
-          throw new ConflictException('La oportunidad ya tiene orden');
+      if (existente && !nuevaOrden) {
+        if (existente.cotizacion_id !== cotizacionId)
+          throw new ConflictException('Para generar otra OV indica una nueva solicitud comercial.');
         return existente;
       }
       versionValida(o, b.version);
-      await this.habilitada(tx, o);
+      if (o.etapa === 'GANADA') {
+        if (o.estado_tecnico !== 'VIABLE')
+          throw new ConflictException('La oportunidad cerrada no conserva un dictamen técnico viable.');
+      } else {
+        await this.habilitada(tx, o);
+      }
       const c = await tx.crm_cotizaciones.findFirst({
         where: {
-          id: idValido(b.cotizacion_id),
+          id: cotizacionId,
           oportunidad_id: id,
           estado: 'ACEPTADA',
         },
@@ -2000,11 +2019,19 @@ export class CrmService {
           'La cuenta y la oportunidad deben pertenecer al mismo vendedor',
         );
       const aceptacionEn = c.aceptado_en ?? new Date();
+      // Cantidades distintas pueden usar el precio unitario de la cotización
+      // aceptada; se guardan nuevos importes como snapshot en la OV.
+      const cantidadOrden = b.cantidad == null || b.cantidad === ''
+        ? c.cantidad : decimalCrm(b.cantidad, 4);
+      const factor = cantidadOrden.div(c.cantidad);
+      const subtotalOrden = c.subtotal.mul(factor).toDecimalPlaces(2);
+      const impuestosOrden = c.impuestos.mul(factor).toDecimalPlaces(2);
       const orden = await tx.crm_ordenes_venta.create({
         data: {
           folio: `OV-${randomUUID()}`,
           oportunidad_id: id,
           cotizacion_id: c.id,
+          solicitud_id: solicitudId,
           persona_id: o.persona_id,
           vendedor_id: o.vendedor_id,
           producto_id: c.producto_id,
@@ -2012,12 +2039,13 @@ export class CrmService {
           servicio: c.servicio,
           estado: 'BORRADOR',
           orden_cliente: null,
-          cantidad: c.cantidad,
+          cantidad: cantidadOrden,
           unidad: c.unidad,
           moneda: c.moneda,
-          subtotal: c.subtotal,
-          impuestos: c.impuestos,
-          importe_total: c.total,
+          subtotal: subtotalOrden,
+          impuestos: impuestosOrden,
+          importe_total: subtotalOrden.add(impuestosOrden),
+          condiciones_comerciales: c.condiciones_comerciales,
           fecha_confirmacion: null,
           creado_por: u.usuario,
         },
@@ -2043,9 +2071,11 @@ export class CrmService {
         data: { tipo_persona: 'CLIENTE' },
       });
       await eventoCrm(tx, o, u, 'CIERRE_GANADA', `Orden ${orden.folio}`, {
-        etapa: 'GANADA',
-        fecha_cierre: aceptacionEn,
-        proximo_contacto: null,
+        ...(o.etapa === 'GANADA' ? {} : {
+          etapa: 'GANADA',
+          fecha_cierre: aceptacionEn,
+          proximo_contacto: null,
+        }),
       });
       return orden;
     });
@@ -2069,6 +2099,13 @@ export class CrmService {
         throw new ConflictException('La orden ya tiene un manifiesto asociado. Revisa el registro antes de confirmarla.');
 
       const ordenCliente = texto(b.orden_cliente, 100);
+      const tolerancia = b.tolerancia_entrega_kg == null || b.tolerancia_entrega_kg === ''
+        ? new Prisma.Decimal(0) : decimalCrm(b.tolerancia_entrega_kg, 4, true);
+      if (orden.unidad !== 'Kilogramos' && tolerancia.gt(0))
+        throw new BadRequestException('La tolerancia por contenedor solo aplica a kilogramos.');
+      const toleranciaMaxima = Prisma.Decimal.min(new Prisma.Decimal(50), orden.cantidad.mul('0.02'));
+      if (tolerancia.gt(toleranciaMaxima))
+        throw new BadRequestException(`La tolerancia máxima para esta OV es ${toleranciaMaxima.toFixed(4)} kg (2% o 50 kg, lo menor).`);
       const especificaciones = b.especificaciones == null
         ? undefined
         : especificacionesValidas(
@@ -2110,6 +2147,7 @@ export class CrmService {
         where: { id },
         data: {
           orden_cliente: ordenCliente,
+          tolerancia_entrega_kg: tolerancia,
           estado: 'CONFIRMADA',
           fecha_confirmacion: confirmadaEn,
           fecha_compromiso: fechaCrm(b.fecha_compromiso),
