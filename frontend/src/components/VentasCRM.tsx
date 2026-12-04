@@ -739,6 +739,9 @@ export default function VentasCRM() {
         ],
         value: ov?.pedido_preparacion_detalle_id ?? "",
       },
+      ...(ov?.unidad === "Kilogramos" ? [
+        field("tolerancia_entrega_kg", "Tolerancia comercial autorizada en kg (0 a 2%, máximo 50 kg)", "number", false, ov?.tolerancia_entrega_kg ?? "0"),
+      ] : []),
       field("fecha_compromiso", "Fecha compromiso", "date"),
       field("observaciones", "Observaciones", "textarea"),
     ];
@@ -1538,6 +1541,8 @@ export default function VentasCRM() {
             <>
               <p className={s.help}>
                 Al confirmar se generará el manifiesto y la orden quedará disponible para recepción, producción y seguimiento.
+                La tolerancia solo permite conciliar diferencias menores entre el peso real
+                de los contenedores y lo pedido; no inventa ni corrige kg del inventario.
               </p>
               <EspecificacionesMaterial
                 config={ov?.producto?.configuracion_operativa}
