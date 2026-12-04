@@ -47,7 +47,17 @@ export class LogisticaService {
         select: { estado: true, documento_contenido: true },
       }),
     ]);
-    return lp ? expedienteComercialApto(lp, certificados, legado) : false;
+    if (!lp || !expedienteComercialApto(lp, certificados, legado)) return false;
+    // El dictamen de calidad FINAL debe existir para productos no legacy.
+    // Las muestras intermedias rechazadas no invalidan un ajuste aprobado.
+    const finalAprobada = await tx.muestras.count({
+      where: {
+        lote_id: loteProduccionId, area_Muestra: 'CALIDAD',
+        categoria_Muestra: 'MUESTRA_AJUSTADO', estado_Muestra: 'APROBADO',
+      },
+    });
+    return finalAprobada > 0 ||
+      (legado?.estado === 'VALIDADA' && Boolean(legado.documento_contenido));
   }
   /**
    * Autorización comercial y documental de una OV para embarque.
@@ -568,11 +578,33 @@ export class LogisticaService {
       if (!entregas.length || entregas.some(e => !e.detalles.length)) {
         throw new ConflictException('Todas las entregas del viaje deben estar preparadas.');
       }
+      // La documentación puede vencer o quedar inválida ENTRE preparación y carga.
+      for (const entrega of entregas) {
+        await this.exigirOVListaParaEmbarque(tx, entrega.orden_venta_id);
+        for (const det of entrega.detalles) {
+          const lote = await tx.lotes_inventario.findUnique({
+            where: { id: det.lote_inventario_id },
+            select: { lote_produccion_id: true },
+          });
+          if (!lote?.lote_produccion_id || !(await this.expedienteValido(tx, lote.lote_produccion_id)))
+            throw new ConflictException('Hay un lote sin muestra final aprobada, certificado y liberación vigentes.');
+        }
+      }
       const detalles = entregas.flatMap(e => e.detalles);
       const asignados = await tx.entrega_contenedores.findMany({
         where: { entrega_material_id: { in: detalles.map(d => d.id) } },
       });
       if (!asignados.length) throw new ConflictException('No se identificaron contenedores cargados.');
+      const reservasCargadas = await tx.crm_ov_contenedores.findMany({
+        where: { estado: 'ACTIVA', contenedor_id: { in: asignados.map(x=>x.contenedor_id) } },
+      });
+      const porReserva = new Map(reservasCargadas.map(x=>[x.contenedor_id,x]));
+      for (const entrega of entregas) for (const det of entrega.detalles) {
+        const linea = asignados.filter(a=>a.entrega_material_id===det.id);
+        if (linea.some(a=>porReserva.get(a.contenedor_id)?.orden_venta_id!==entrega.orden_venta_id ||
+          !porReserva.get(a.contenedor_id)?.cantidad_kg.eq(a.cantidad_kg)))
+          throw new ConflictException('Un contenedor perdió su reserva física de OV antes de cargar.');
+      }
       compararCarga(asignados.length, detalles.reduce((s, x) => s.add(x.cantidad), D(0)),
         tipoVehiculo(vehiculo.tipo), vehiculo.capacidad_kg);
       const fisicos = await tx.inventario_contenedores.findMany({
@@ -613,6 +645,10 @@ export class LogisticaService {
       if (!entregas.length || entregas.some(e => e.estado_entrega !== 'BORRADOR' || !e.detalles.length)) {
         throw new ConflictException('El viaje contiene entregas no preparadas o ya despachadas.');
       }
+      // El despacho vuelve a validar manifiesto, cobertura de la OV y
+      // dictámenes/expedientes, sin confiar en la autorización de preparación.
+      for (const entrega of entregas)
+        await this.exigirOVListaParaEmbarque(tx, entrega.orden_venta_id);
       const detalles = entregas.flatMap(e => e.detalles);
       const asignados = await tx.entrega_contenedores.findMany({
         where: { entrega_material_id: { in: detalles.map(d => d.id) } },
@@ -627,6 +663,16 @@ export class LogisticaService {
         where: { id: { in: ids } },
       });
       const porContenedor = new Map(contenedores.map(x => [x.id,x]));
+      const reservasDespacho = await tx.crm_ov_contenedores.findMany({
+        where: { estado: 'ACTIVA', contenedor_id: { in: ids } },
+      });
+      const reservasDespachoPorId = new Map(reservasDespacho.map(x=>[x.contenedor_id,x]));
+      for (const entrega of entregas) for (const det of entrega.detalles) {
+        const seleccion = asignados.filter(x=>x.entrega_material_id===det.id);
+        if (seleccion.some(x=>reservasDespachoPorId.get(x.contenedor_id)?.orden_venta_id!==entrega.orden_venta_id ||
+          !reservasDespachoPorId.get(x.contenedor_id)?.cantidad_kg.eq(x.cantidad_kg)))
+          throw new ConflictException('Los envases ya no tienen reserva válida para la OV.');
+      }
       compararCarga(ids.length, detalles.reduce((s,x)=>s.add(x.cantidad),D(0)),
         tipoVehiculo(vehiculo.tipo),vehiculo.capacidad_kg);
       const certificables = await tx.lotes_inventario.findMany({
