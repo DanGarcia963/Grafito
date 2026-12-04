@@ -10,7 +10,7 @@ import { bloquearMaterial } from '../inventario/inventario.logic';
 import {
   CAPACIDADES_CONTENEDORES, compararCarga, decimalNoNegativo,
   decimalPositivo, expedienteComercialApto, idSeguro, saldoFisicoUbicacion,
-  textoSeguro, tipoVehiculo, verificarRecepcion,
+  textoSeguro, tipoVehiculo, verificarRecepcion, verificarCoberturaOV,
 } from './logistica.logic';
 
 type Tx = Prisma.TransactionClient;
@@ -84,11 +84,7 @@ export class LogisticaService {
       _sum: { cantidad_kg: true },
     });
     const asignado = sumatoria._sum.cantidad_kg ?? D(0);
-    const minimo = Prisma.Decimal.max(D(0), ov.cantidad.sub(ov.tolerancia_entrega_kg));
-    const maximo = ov.cantidad.add(ov.tolerancia_entrega_kg);
-    if (asignado.lt(minimo) || asignado.gt(maximo))
-      throw new ConflictException(
-        `La OV no está cubierta por contenedores: ${asignado.toFixed(4)} kg asignados contra ${ov.cantidad.toFixed(4)} kg solicitados, tolerancia ${ov.tolerancia_entrega_kg.toFixed(4)} kg.`);
+    verificarCoberturaOV(ov.cantidad, asignado, ov.tolerancia_entrega_kg);
     return { ov, asignado };
   }
 
