@@ -6,7 +6,8 @@ BEGIN;
 
 ALTER TABLE public.crm_ordenes_venta
   ADD COLUMN IF NOT EXISTS solicitud_id uuid,
-  ADD COLUMN IF NOT EXISTS tolerancia_entrega_kg numeric(18,4) NOT NULL DEFAULT 0;
+  ADD COLUMN IF NOT EXISTS tolerancia_entrega_kg numeric(18,4) NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS condiciones_comerciales text;
 
 -- Se libera la cardinalidad 1:1, SIN eliminar las FK a oportunidad/cotización.
 -- Solo se quitan UNIQUE de exactamente estas tres combinaciones.
