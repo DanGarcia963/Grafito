@@ -70,6 +70,24 @@ export function verificarRecepcion(
   const diferencia = embarcado.sub(recibido);
   return { diferencia, conciliado: diferencia.isZero() };
 }
+/**
+ * La tolerancia se aplica a la cantidad COMERCIAL por OV, nunca a los saldos
+ * de inventario. Una OV sólo puede embarcar si sus reservas físicas cubren
+ * la solicitud dentro del margen autorizado.
+ */
+export function verificarCoberturaOV(
+  solicitado: Prisma.Decimal, reservado: Prisma.Decimal, tolerancia: Prisma.Decimal,
+) {
+  if (solicitado.lte(0) || reservado.lt(0) || tolerancia.lt(0))
+    throw new BadRequestException('Cantidades de cobertura inválidas.');
+  const minimo = Prisma.Decimal.max(new Prisma.Decimal(0), solicitado.sub(tolerancia));
+  const maximo = solicitado.add(tolerancia);
+  if (reservado.lt(minimo) || reservado.gt(maximo))
+    throw new ConflictException(
+      `La OV no está cubierta por contenedores: ${reservado.toFixed(4)} kg asignados contra ${solicitado.toFixed(4)} kg solicitados, tolerancia ${tolerancia.toFixed(4)} kg.`);
+  return { solicitado, reservado, diferencia: reservado.sub(solicitado), tolerancia };
+}
+
 export function expedienteComercialApto(
   lp: { estado: string; estado_Calida: string },
   certificados: Array<{ estatus: string | null; estatus_Calidad: string | null; documento_contenido: unknown }>,
