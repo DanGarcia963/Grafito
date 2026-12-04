@@ -194,6 +194,7 @@ export default function TanquesPage() {
     [lotesPendientes, setLotesPendientes] = useState<any[]>([]);
   const [ordenesVenta, setOrdenesVenta] = useState<OrdenVentaDisponible[]>([]);
   const [asignacionesProductoOV, setAsignacionesProductoOV] = useState<any[]>([]);
+  const [contenedoresSeleccionadosOV, setContenedoresSeleccionadosOV] = useState<number[]>([]);
   const [pedidosPreparacion, setPedidosPreparacion] = useState<any[]>([]);
   const [bandejaPedidosAbierta, setBandejaPedidosAbierta] = useState(false);
   const [avancePedido, setAvancePedido] = useState<any>(null);
@@ -804,7 +805,10 @@ export default function TanquesPage() {
                               </p>
                             )}
                           </div>
-                          <button disabled={!puedeAumentar && actual === 0} title={!puedeAumentar && actual === 0 ? "No hay producto terminado disponible para asignar" : undefined} className={boton} onClick={() => setForm({ tipo: "asignar-producto", dato: { op, venta: ov } })}>
+                          <button disabled={!puedeAumentar && actual === 0} title={!puedeAumentar && actual === 0 ? "No hay producto terminado disponible para asignar" : undefined} className={boton} onClick={() => {
+                            setContenedoresSeleccionadosOV(ov.contenedores_asignados_desde_esta_op ?? []);
+                            setForm({ tipo: "asignar-producto", dato: { op, venta: ov } });
+                          }}>
                             {actual > 0 ? "Ajustar aporte" : "Asignar producto"}
                           </button>
                         </div>
@@ -1267,8 +1271,7 @@ export default function TanquesPage() {
                       `/api/produccion/ordenes/${d.op.id_Orden_Produc}/asignar-producto-ov`,
                       {
                         orden_venta_id: d.venta.id,
-                        cantidad_producto_terminado:
-                          b.cantidad_producto_terminado,
+                        contenedor_ids: contenedoresSeleccionadosOV,
                       },
                     );
                   if (form.tipo === "rezagado")
@@ -1591,32 +1594,43 @@ export default function TanquesPage() {
                 )}
                 {form.tipo === "asignar-producto" && (() => {
                   const { op, venta } = form.dato;
-                  const actual = Number(
-                    venta.cantidad_asignada_desde_esta_op ?? 0,
-                  );
-                  const maximo = Math.min(
-                    Number(op.cantidad_producto_terminado_disponible ?? 0) + actual,
-                    Number(venta.cantidad_pendiente ?? 0) + actual,
-                  );
+                  const suma = (op.contenedores_disponibles ?? [])
+                    .filter((envase: any) => contenedoresSeleccionadosOV.includes(envase.id))
+                    .reduce((total: number, envase: any) => total + Number(envase.saldo_kg), 0);
+                  const totalOV = Number(venta.cantidad);
+                  const resto = totalOV - Number(venta.cantidad_asignada) +
+                    Number(venta.cantidad_asignada_desde_esta_op ?? 0) - suma;
                   return (
-                    <>
+                    <div className="space-y-3">
                       <input type="hidden" name="orden_venta_id" value={venta.id} />
                       <p>OP <strong>{op.no_Orden_Produc}</strong> → OV <strong>{venta.folio}</strong> · {venta.cliente}</p>
-                      <p className="text-sm text-slate-300">La cantidad es producto terminado real de esta OP. Disponible en la OP para esta actualización: hasta {cantidad(maximo)} {op.unidad}. Captura 0 para retirar el aporte existente.</p>
-                      <label>
-                        Producto terminado aportado a esta OV ({op.unidad})
-                        <input
-                          required
-                          name="cantidad_producto_terminado"
-                          type="number"
-                          min="0"
-                          max={maximo}
-                          step="0.0001"
-                          defaultValue={actual || ""}
-                          className={input}
-                        />
-                      </label>
-                    </>
+                      <p className="text-sm text-slate-300">
+                        Selecciona los contenedores reales que respaldarán esta OV. Su suma
+                        define automáticamente los kilogramos asignados; un envase solo puede
+                        reservarse para una OV a la vez.
+                      </p>
+                      <div className="grid max-h-64 grid-cols-1 gap-2 overflow-y-auto sm:grid-cols-2">
+                        {(op.contenedores_disponibles ?? [])
+                          .filter((c:any)=> c.reserva_ov_id == null || c.reserva_ov_id === venta.id)
+                          .map((c:any) => <label key={c.id}
+                            className="flex items-center gap-2 rounded border border-slate-600 p-2 text-sm">
+                            <input type="checkbox" checked={contenedoresSeleccionadosOV.includes(c.id)}
+                              onChange={(e)=>setContenedoresSeleccionadosOV(prev=>
+                                e.target.checked ? [...prev,c.id] : prev.filter(x=>x!==c.id))} />
+                            <span>{c.codigo} · {cantidad(c.saldo_kg)} kg · {op.lotes.find((l:any)=>l.id_inventario===c.lote_inventario_id)?.folio_inventario ?? "Lote"}</span>
+                          </label>)}
+                      </div>
+                      {!op.contenedores_disponibles?.length && <p className="text-amber-300">No hay contenedores verificables con saldo para esta OP.</p>}
+                      <p className="text-sm font-semibold">Seleccionados: {contenedoresSeleccionadosOV.length} envases · {cantidad(suma)} kg</p>
+                      <p className={"text-sm "+(resto < -Number(venta.tolerancia_entrega_kg ?? 0) ? "text-red-300" : "text-slate-300")}>
+                        Saldo comercial de la OV después de asignar: {cantidad(resto)} kg.
+                        Tolerancia autorizada: {cantidad(venta.tolerancia_entrega_kg ?? 0)} kg.
+                      </p>
+                      <p className="text-xs text-slate-400">
+                        Guarda con la selección vacía para retirar una asignación anterior,
+                        solo cuando los envases aún no se hayan preparado para entregar.
+                      </p>
+                    </div>
                   );
                 })()}
                 {form.tipo === "rezagado" && (
