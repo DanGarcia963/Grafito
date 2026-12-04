@@ -519,8 +519,8 @@ export class LogisticaService {
         const opId = prevPorLote.get(detalle.lote_inventario_id);
         if (opId != null) comprometidoOP.set(opId, (comprometidoOP.get(opId) ?? D(0)).add(detalle.cantidad));
       }
-      if (comprometidoOV.add(nuevoTotal).gt(ov.cantidad)) {
-        throw new ConflictException('La OV no tiene saldo de entrega suficiente para esta carga.');
+      if (comprometidoOV.add(nuevoTotal).gt(ov.cantidad.add(ov.tolerancia_entrega_kg))) {
+        throw new ConflictException('La OV no tiene saldo de entrega suficiente dentro de su tolerancia autorizada.');
       }
       for (const [opId, kg] of porOP) {
         if (kg.add(comprometidoOP.get(opId) ?? D(0)).gt(autorizadoOP.get(opId)!)) {
