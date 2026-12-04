@@ -2099,6 +2099,13 @@ export class CrmService {
         throw new ConflictException('La orden ya tiene un manifiesto asociado. Revisa el registro antes de confirmarla.');
 
       const ordenCliente = texto(b.orden_cliente, 100);
+      const tolerancia = b.tolerancia_entrega_kg == null || b.tolerancia_entrega_kg === ''
+        ? new Prisma.Decimal(0) : decimalCrm(b.tolerancia_entrega_kg, 4, true);
+      if (orden.unidad !== 'Kilogramos' && tolerancia.gt(0))
+        throw new BadRequestException('La tolerancia por contenedor solo aplica a kilogramos.');
+      const toleranciaMaxima = Prisma.Decimal.min(new Prisma.Decimal(50), orden.cantidad.mul('0.02'));
+      if (tolerancia.gt(toleranciaMaxima))
+        throw new BadRequestException(`La tolerancia máxima para esta OV es ${toleranciaMaxima.toFixed(4)} kg (2% o 50 kg, lo menor).`);
       const especificaciones = b.especificaciones == null
         ? undefined
         : especificacionesValidas(
@@ -2140,6 +2147,7 @@ export class CrmService {
         where: { id },
         data: {
           orden_cliente: ordenCliente,
+          tolerancia_entrega_kg: tolerancia,
           estado: 'CONFIRMADA',
           fecha_confirmacion: confirmadaEn,
           fecha_compromiso: fechaCrm(b.fecha_compromiso),
