@@ -85,6 +85,29 @@ export class LogisticaService {
     });
     const asignado = sumatoria._sum.cantidad_kg ?? D(0);
     verificarCoberturaOV(ov.cantidad, asignado, ov.tolerancia_entrega_kg);
+    const relaciones = await tx.crm_ov_contenedores.findMany({
+      where: { orden_venta_id: ovId, estado: 'ACTIVA' },
+      select: {
+        orden_produccion_id: true,
+        orden_produccion: { select: { estado_Plan: true } },
+        contenedor: { select: { id: true, lote_inventario_id: true, saldo_kg: true, estado: true } },
+      },
+    });
+    const lotesRelacionados = relaciones.length
+      ? await tx.lotes_inventario.findMany({
+          where: { id: { in: relaciones.map(r => r.contenedor.lote_inventario_id) } },
+          select: { id: true, origen: true,
+            lote_produccion: { select: { orden_Produccion_id: true, estado: true, estado_Calida: true } } },
+        }) : [];
+    const lotePorId = new Map(lotesRelacionados.map(l => [l.id, l]));
+    if (relaciones.some(r => {
+      const lote = lotePorId.get(r.contenedor.lote_inventario_id);
+      return r.orden_produccion.estado_Plan !== 'FINALIZADA' ||
+        lote?.origen !== 'PRODUCCION' ||
+        lote?.lote_produccion?.orden_Produccion_id !== r.orden_produccion_id ||
+        lote?.lote_produccion?.estado !== 'FINALIZADO' ||
+        lote?.lote_produccion?.estado_Calida !== 'LIBERADO';
+    })) throw new ConflictException('La OP o uno de los lotes asignados ya no está finalizado y liberado.');
     return { ov, asignado };
   }
 
