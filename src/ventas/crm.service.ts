@@ -1363,9 +1363,7 @@ export class CrmService {
         muestras.some(
           (m) =>
             !m.fecha_ingreso_laboratorio ||
-            !['APROBADO', 'RECHAZADO'].includes(m.estado_Muestra) ||
-            !m.id_ejecuciones.length ||
-            m.id_ejecuciones.some((p) => !p.fin),
+            !['APROBADO', 'RECHAZADO'].includes(m.estado_Muestra),
         )
       )
         throw new BadRequestException(
@@ -1411,7 +1409,11 @@ export class CrmService {
           muestras_ciclos: muestras.map((m) => ({
             muestra_id: m.id_Muestra,
             ficha_nombre: m.ficha_nombre,
-            ciclo: Math.max(...m.id_ejecuciones.map((e) => e.ciclo)),
+            // Las muestras estructuradas no requieren plan de id_ejecuciones.
+            // Preservar el ciclo histórico cuando exista, sin guardar -Infinity.
+            ciclo: m.id_ejecuciones.length
+              ? Math.max(...m.id_ejecuciones.map((e) => e.ciclo))
+              : null,
             dictamen: m.estado_Muestra,
             analisis_preliminar: m.id_analisis_preliminar,
             procesamiento: m.id_procesamiento,
