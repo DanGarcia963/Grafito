@@ -49,6 +49,39 @@ export class LogisticaService {
     ]);
     return lp ? expedienteComercialApto(lp, certificados, legado) : false;
   }
+  /**
+   * Autorización comercial y documental de una OV para embarque.
+   * Solo los contenedores reservados físicamente cuentan como cumplimiento.
+   * La OV puede seguir CONFIRMADA: 'lista' es una condición calculada, no un
+   * nuevo estado comercial que cierre facturación o pagos.
+   */
+  private async exigirOVListaParaEmbarque(tx: Tx, ovId: number) {
+    const ov = await tx.crm_ordenes_venta.findUnique({ where: { id: ovId } });
+    if (!ov || ov.estado !== 'CONFIRMADA' || ov.unidad !== 'Kilogramos')
+      throw new ConflictException('El embarque requiere una OV confirmada en kilogramos.');
+    const manifiesto = await tx.manifiestos.findFirst({
+      where: {
+        orden_venta_id: ovId, estado: 'RESGUARDO',
+        resguardado_en: { not: null },
+        documento_manifiesto_contenido: { not: null },
+      },
+      select: { id: true },
+    });
+    if (!manifiesto)
+      throw new ConflictException('El manifiesto vinculado a esta OV debe estar firmado y resguardado con PDF antes de embarcar.');
+    const sumatoria = await tx.crm_ov_contenedores.aggregate({
+      where: { orden_venta_id: ovId, estado: 'ACTIVA' },
+      _sum: { cantidad_kg: true },
+    });
+    const asignado = sumatoria._sum.cantidad_kg ?? D(0);
+    const minimo = Prisma.Decimal.max(D(0), ov.cantidad.sub(ov.tolerancia_entrega_kg));
+    const maximo = ov.cantidad.add(ov.tolerancia_entrega_kg);
+    if (asignado.lt(minimo) || asignado.gt(maximo))
+      throw new ConflictException(
+        `La OV no está cubierta por contenedores: ${asignado.toFixed(4)} kg asignados contra ${ov.cantidad.toFixed(4)} kg solicitados, tolerancia ${ov.tolerancia_entrega_kg.toFixed(4)} kg.`);
+    return { ov, asignado };
+  }
+
   private async saldoEnUbicacion(tx: Tx, lote: number, ubicacion: number) {
     const movimientos = await tx.movimientos_inventario.findMany({
       where: { lote_inventario_id: lote },
@@ -86,6 +119,8 @@ export class LogisticaService {
     this.validarPersonal(u);
     const ov = await this.prisma.crm_ordenes_venta.findUnique({ where: { id: ovId } });
     if (!ov || ov.estado !== 'CONFIRMADA') throw new NotFoundException('Orden de venta confirmada no encontrada.');
+    try { await this.exigirOVListaParaEmbarque(this.prisma, ovId); }
+    catch (e) { return { success: true, data: [], nota: e instanceof Error ? e.message : 'OV aún no lista para embarque.' }; }
     const asignaciones = await this.prisma.crm_ordenes_venta_produccion.findMany({
       where: { orden_venta_id: ovId, cantidad_producto_terminado: { gt: 0 } },
       select: { orden_produccion_id: true },
@@ -121,8 +156,14 @@ export class LogisticaService {
       success: true, data: [], nota: 'No hay lotes con certificado o conciliación histórica aprobada.',
     };
     const idsLotes = validos.map(x=>x.id);
+    const reservasOV = await this.prisma.crm_ov_contenedores.findMany({
+      where: { orden_venta_id: ovId, estado: 'ACTIVA' },
+      select: { contenedor_id: true, cantidad_kg: true },
+    });
+    const kgReservados = new Map(reservasOV.map(x => [x.contenedor_id, x.cantidad_kg]));
     const contenedores = await this.prisma.inventario_contenedores.findMany({
       where: {
+        id: { in: reservasOV.map(x => x.contenedor_id) },
         lote_inventario_id: { in: idsLotes }, estado: 'VERIFICADO',
         saldo_kg: { gt: 0 },
       }, orderBy: [{ lote_inventario_id: 'asc' }, { codigo: 'asc' }], take: 1000,
@@ -150,7 +191,8 @@ export class LogisticaService {
     const lotesPorId = new Map(validos.map(x=>[x.id,x]));
     return {
       success: true,
-      data: contenedores.filter(x=>!contActivos.has(x.id)).map(x=>{
+      data: contenedores.filter(x=>!contActivos.has(x.id)
+        && x.saldo_kg.eq(kgReservados.get(x.id) ?? D(-1))).map(x=>{
         const lote = lotesPorId.get(x.lote_inventario_id)!;
         const attrs = (lote.especificaciones as any)?.atributos || {};
         return {
@@ -371,6 +413,13 @@ export class LogisticaService {
       if (!ov || ov.estado !== 'CONFIRMADA' || ov.unidad !== 'Kilogramos') {
         throw new BadRequestException('Se requiere una OV confirmada en kilogramos.');
       }
+      await this.exigirOVListaParaEmbarque(tx, ov.id);
+      const reservasSeleccionadas = await tx.crm_ov_contenedores.findMany({
+        where: { orden_venta_id: ov.id, estado: 'ACTIVA', contenedor_id: { in: ids } },
+      });
+      const reservasPorContenedor = new Map(reservasSeleccionadas.map(r=>[r.contenedor_id,r]));
+      if (reservasSeleccionadas.length !== ids.length)
+        throw new ConflictException('Uno o más contenedores no están reservados físicamente para esta OV.');
       const contenedores = await tx.inventario_contenedores.findMany({ where: { id: { in: ids } } });
       if (contenedores.length !== ids.length) throw new NotFoundException('Uno o más contenedores no existen.');
       const lotesIds = [...new Set(contenedores.map(x => x.lote_inventario_id))].sort((a,b) => a-b);
@@ -379,7 +428,8 @@ export class LogisticaService {
         await tx.$queryRawUnsafe('SELECT id FROM inventario_contenedores WHERE id=$1 FOR UPDATE', cid);
       }
       const recargados = await tx.inventario_contenedores.findMany({ where: { id: { in: ids } } });
-      if (recargados.some(x => x.estado !== 'VERIFICADO' || x.saldo_kg.lte(0))) {
+      if (recargados.some(x => x.estado !== 'VERIFICADO' || x.saldo_kg.lte(0) ||
+          !x.saldo_kg.eq(reservasPorContenedor.get(x.id)?.cantidad_kg ?? D(-1)))) {
         throw new ConflictException('Seleccionaste un contenedor sin saldo o pendiente de verificación física.');
       }
       const asignacionesAnteriores = await tx.entrega_contenedores.findMany({
