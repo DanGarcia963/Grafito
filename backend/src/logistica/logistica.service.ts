@@ -85,6 +85,29 @@ export class LogisticaService {
     });
     const asignado = sumatoria._sum.cantidad_kg ?? D(0);
     verificarCoberturaOV(ov.cantidad, asignado, ov.tolerancia_entrega_kg);
+    const relaciones = await tx.crm_ov_contenedores.findMany({
+      where: { orden_venta_id: ovId, estado: 'ACTIVA' },
+      select: {
+        orden_produccion_id: true,
+        orden_produccion: { select: { estado_Plan: true } },
+        contenedor: {
+          select: { id: true, saldo_kg: true, estado: true,
+            lote_inventario: { select: {
+              origen: true, lote_produccion: { select: {
+                orden_Produccion_id: true, estado: true, estado_Calida: true,
+              } },
+            } },
+          },
+        },
+      },
+    });
+    if (relaciones.some(r =>
+      r.orden_produccion.estado_Plan !== 'FINALIZADA' ||
+      r.contenedor.lote_inventario.origen !== 'PRODUCCION' ||
+      r.contenedor.lote_inventario.lote_produccion?.orden_Produccion_id !== r.orden_produccion_id ||
+      r.contenedor.lote_inventario.lote_produccion?.estado !== 'FINALIZADO' ||
+      r.contenedor.lote_inventario.lote_produccion?.estado_Calida !== 'LIBERADO'))
+      throw new ConflictException('La OP o uno de los lotes asignados ya no está finalizado y liberado.');
     return { ov, asignado };
   }
 
