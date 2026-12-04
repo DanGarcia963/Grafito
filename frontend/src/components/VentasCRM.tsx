@@ -369,6 +369,7 @@ export default function VentasCRM() {
     [registro, setRegistro] = useState(false),
     [muestra, setMuestra] = useState<number>(),
     [cot, setCot] = useState<any>(null),
+    [solicitudOrdenId, setSolicitudOrdenId] = useState(""),
     [ov, setOv] = useState<any>(null),
     [plantillasVenta, setPlantillasVenta] = useState<any[]>([]),
     [reutilizarAnalisis, setReutilizarAnalisis] = useState(false),
@@ -714,7 +715,7 @@ export default function VentasCRM() {
   }
   if (form === "borradorOV") {
     title = `Generar borrador de OV · ${cot.folio}`;
-    fields = [];
+    fields = [field("cantidad", "Cantidad de esta OV (misma unidad de la cotización)", "number", true, cot.cantidad)];
   }
   if (form === "confirmarOV") {
     title = `Completar y confirmar OV ${ov?.folio ?? `#${ov?.id ?? ""}`}`;
@@ -848,6 +849,9 @@ export default function VentasCRM() {
         await pedir(`${base}/oportunidades/${detalle.id}/confirmar`, {
           version: detalle.version,
           cotizacion_id: cot.id,
+          cantidad: b.cantidad,
+          nueva_orden: (detalle.orden_venta?.length ?? 0) > 0,
+          solicitud_id: solicitudOrdenId,
         });
       if (form === "confirmarOV")
         await pedir(`${base}/ordenes/${ov.id}/confirmar`, {
@@ -1518,9 +1522,17 @@ export default function VentasCRM() {
             </div>
           )}
           {form === "borradorOV" && (
-            <p className={s.help}>
-              El cliente aceptó la cotización. Se generará la OV como borrador; todavía no creará manifiesto ni podrá vincular producción. El vendedor completará la referencia de compra y demás datos en la pestaña Órdenes de venta.
-            </p>
+            <div className={s.help}>
+              <p>La OV tendrá folio, cantidad e importes independientes. Se reutilizan las
+                condiciones y el precio unitario de la cotización aceptada; la cantidad
+                puede variar y los importes se recalculan proporcionalmente.</p>
+              <p>Todavía no se crea manifiesto ni se reserva inventario. Completa la
+                referencia de compra y confirma la nueva OV desde Órdenes de venta.</p>
+              {(detalle.orden_venta?.length ?? 0) > 0 && <p>
+                Esta oportunidad ya tiene {detalle.orden_venta.length} OV.
+                Se creará otra sin repetir el análisis de I+D.
+              </p>}
+            </div>
           )}
           {form === "confirmarOV" && (
             <>
@@ -1737,24 +1749,30 @@ export default function VentasCRM() {
                     Registrar envío / respuesta
                   </button>
                 )}
-                {abierta && c.estado === "ACEPTADA" && !detalle.orden_venta && (
+                {(abierta || detalle.etapa === "GANADA") && c.estado === "ACEPTADA" && (
                   <button
                     className={s.primary}
                     onClick={() => {
                       setCot(c);
+                      setSolicitudOrdenId(crypto.randomUUID());
                       setForm("borradorOV");
                     }}
                   >
-                    Generar borrador de OV
+                    {(detalle.orden_venta?.length ?? 0) > 0 ? "Generar otra OV" : "Generar borrador de OV"}
                   </button>
                 )}
               </div>
             </article>
           ))}
-          {detalle.orden_venta && (
-            <p className={s.success}>
-              Orden #{detalle.orden_venta.id} · {detalle.orden_venta.estado}
-            </p>
+          {(detalle.orden_venta?.length ?? 0) > 0 && (
+            <div className={s.success}>
+              <strong>Órdenes de venta asociadas a la oportunidad:</strong>
+              {detalle.orden_venta.map((orden: any) => (
+                <p key={orden.id}>
+                  {orden.folio} · {orden.estado} · {cantidad(orden.cantidad)} {orden.unidad}
+                </p>
+              ))}
+            </div>
           )}
           <h3>Historial comercial</h3>
           {detalle.historial.map((h: any) => (
