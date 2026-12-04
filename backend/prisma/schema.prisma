@@ -1140,7 +1140,8 @@ model crm_ordenes_venta {
   oportunidad_id       Int?
   cotizacion_id        Int?
   pedido_preparacion_detalle_id Int?
-  solicitud_id          String?                 @unique(map: "uq_crm_ov_solicitud") @db.Uuid
+  /// La unicidad parcial se implementa con índice SQL.
+  solicitud_id          String?                 @db.Uuid
   tolerancia_entrega_kg Decimal                 @default(0) @db.Decimal(18, 4)
   persona_id           Int
   vendedor_id          Int
@@ -1154,6 +1155,7 @@ model crm_ordenes_venta {
   subtotal             Decimal                 @db.Decimal(18, 2)
   impuestos            Decimal                 @db.Decimal(18, 2)
   importe_total        Decimal                 @db.Decimal(18, 2)
+  condiciones_comerciales String?                @db.Text
   estado               crm_orden_venta_estado  @default(CONFIRMADA)
   fecha_confirmacion   DateTime?               @default(now()) @db.Timestamptz(6)
   fecha_compromiso     DateTime?               @db.Date
