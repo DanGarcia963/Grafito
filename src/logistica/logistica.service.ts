@@ -10,7 +10,7 @@ import { bloquearMaterial } from '../inventario/inventario.logic';
 import {
   CAPACIDADES_CONTENEDORES, compararCarga, decimalNoNegativo,
   decimalPositivo, expedienteComercialApto, idSeguro, saldoFisicoUbicacion,
-  textoSeguro, tipoVehiculo, verificarRecepcion,
+  textoSeguro, tipoVehiculo, verificarRecepcion, verificarCoberturaOV,
 } from './logistica.logic';
 
 type Tx = Prisma.TransactionClient;
@@ -47,8 +47,70 @@ export class LogisticaService {
         select: { estado: true, documento_contenido: true },
       }),
     ]);
-    return lp ? expedienteComercialApto(lp, certificados, legado) : false;
+    if (!lp || !expedienteComercialApto(lp, certificados, legado)) return false;
+    // El dictamen de calidad FINAL debe existir para productos no legacy.
+    // Las muestras intermedias rechazadas no invalidan un ajuste aprobado.
+    const finalAprobada = await tx.muestras.count({
+      where: {
+        lote_id: loteProduccionId, area_Muestra: 'CALIDAD',
+        categoria_Muestra: 'MUESTRA_AJUSTADO', estado_Muestra: 'APROBADO',
+      },
+    });
+    return finalAprobada > 0 ||
+      (legado?.estado === 'VALIDADA' && Boolean(legado.documento_contenido));
   }
+  /**
+   * Autorización comercial y documental de una OV para embarque.
+   * Solo los contenedores reservados físicamente cuentan como cumplimiento.
+   * La OV puede seguir CONFIRMADA: 'lista' es una condición calculada, no un
+   * nuevo estado comercial que cierre facturación o pagos.
+   */
+  private async exigirOVListaParaEmbarque(tx: Tx, ovId: number) {
+    const ov = await tx.crm_ordenes_venta.findUnique({ where: { id: ovId } });
+    if (!ov || ov.estado !== 'CONFIRMADA' || ov.unidad !== 'Kilogramos')
+      throw new ConflictException('El embarque requiere una OV confirmada en kilogramos.');
+    const manifiesto = await tx.manifiestos.findFirst({
+      where: {
+        orden_venta_id: ovId, estado: 'RESGUARDO',
+        resguardado_en: { not: null },
+        documento_manifiesto_contenido: { not: null },
+      },
+      select: { id: true },
+    });
+    if (!manifiesto)
+      throw new ConflictException('El manifiesto vinculado a esta OV debe estar firmado y resguardado con PDF antes de embarcar.');
+    const sumatoria = await tx.crm_ov_contenedores.aggregate({
+      where: { orden_venta_id: ovId, estado: 'ACTIVA' },
+      _sum: { cantidad_kg: true },
+    });
+    const asignado = sumatoria._sum.cantidad_kg ?? D(0);
+    verificarCoberturaOV(ov.cantidad, asignado, ov.tolerancia_entrega_kg);
+    const relaciones = await tx.crm_ov_contenedores.findMany({
+      where: { orden_venta_id: ovId, estado: 'ACTIVA' },
+      select: {
+        orden_produccion_id: true,
+        orden_produccion: { select: { estado_Plan: true } },
+        contenedor: { select: { id: true, lote_inventario_id: true, saldo_kg: true, estado: true } },
+      },
+    });
+    const lotesRelacionados = relaciones.length
+      ? await tx.lotes_inventario.findMany({
+          where: { id: { in: relaciones.map(r => r.contenedor.lote_inventario_id) } },
+          select: { id: true, origen: true,
+            lote_produccion: { select: { orden_Produccion_id: true, estado: true, estado_Calida: true } } },
+        }) : [];
+    const lotePorId = new Map(lotesRelacionados.map(l => [l.id, l]));
+    if (relaciones.some(r => {
+      const lote = lotePorId.get(r.contenedor.lote_inventario_id);
+      return r.orden_produccion.estado_Plan !== 'FINALIZADA' ||
+        lote?.origen !== 'PRODUCCION' ||
+        lote?.lote_produccion?.orden_Produccion_id !== r.orden_produccion_id ||
+        lote?.lote_produccion?.estado !== 'FINALIZADO' ||
+        lote?.lote_produccion?.estado_Calida !== 'LIBERADO';
+    })) throw new ConflictException('La OP o uno de los lotes asignados ya no está finalizado y liberado.');
+    return { ov, asignado };
+  }
+
   private async saldoEnUbicacion(tx: Tx, lote: number, ubicacion: number) {
     const movimientos = await tx.movimientos_inventario.findMany({
       where: { lote_inventario_id: lote },
@@ -86,6 +148,8 @@ export class LogisticaService {
     this.validarPersonal(u);
     const ov = await this.prisma.crm_ordenes_venta.findUnique({ where: { id: ovId } });
     if (!ov || ov.estado !== 'CONFIRMADA') throw new NotFoundException('Orden de venta confirmada no encontrada.');
+    try { await this.exigirOVListaParaEmbarque(this.prisma, ovId); }
+    catch (e) { return { success: true, data: [], nota: e instanceof Error ? e.message : 'OV aún no lista para embarque.' }; }
     const asignaciones = await this.prisma.crm_ordenes_venta_produccion.findMany({
       where: { orden_venta_id: ovId, cantidad_producto_terminado: { gt: 0 } },
       select: { orden_produccion_id: true },
@@ -121,8 +185,14 @@ export class LogisticaService {
       success: true, data: [], nota: 'No hay lotes con certificado o conciliación histórica aprobada.',
     };
     const idsLotes = validos.map(x=>x.id);
+    const reservasOV = await this.prisma.crm_ov_contenedores.findMany({
+      where: { orden_venta_id: ovId, estado: 'ACTIVA' },
+      select: { contenedor_id: true, cantidad_kg: true },
+    });
+    const kgReservados = new Map(reservasOV.map(x => [x.contenedor_id, x.cantidad_kg]));
     const contenedores = await this.prisma.inventario_contenedores.findMany({
       where: {
+        id: { in: reservasOV.map(x => x.contenedor_id) },
         lote_inventario_id: { in: idsLotes }, estado: 'VERIFICADO',
         saldo_kg: { gt: 0 },
       }, orderBy: [{ lote_inventario_id: 'asc' }, { codigo: 'asc' }], take: 1000,
@@ -150,7 +220,8 @@ export class LogisticaService {
     const lotesPorId = new Map(validos.map(x=>[x.id,x]));
     return {
       success: true,
-      data: contenedores.filter(x=>!contActivos.has(x.id)).map(x=>{
+      data: contenedores.filter(x=>!contActivos.has(x.id)
+        && x.saldo_kg.eq(kgReservados.get(x.id) ?? D(-1))).map(x=>{
         const lote = lotesPorId.get(x.lote_inventario_id)!;
         const attrs = (lote.especificaciones as any)?.atributos || {};
         return {
@@ -371,6 +442,13 @@ export class LogisticaService {
       if (!ov || ov.estado !== 'CONFIRMADA' || ov.unidad !== 'Kilogramos') {
         throw new BadRequestException('Se requiere una OV confirmada en kilogramos.');
       }
+      await this.exigirOVListaParaEmbarque(tx, ov.id);
+      const reservasSeleccionadas = await tx.crm_ov_contenedores.findMany({
+        where: { orden_venta_id: ov.id, estado: 'ACTIVA', contenedor_id: { in: ids } },
+      });
+      const reservasPorContenedor = new Map(reservasSeleccionadas.map(r=>[r.contenedor_id,r]));
+      if (reservasSeleccionadas.length !== ids.length)
+        throw new ConflictException('Uno o más contenedores no están reservados físicamente para esta OV.');
       const contenedores = await tx.inventario_contenedores.findMany({ where: { id: { in: ids } } });
       if (contenedores.length !== ids.length) throw new NotFoundException('Uno o más contenedores no existen.');
       const lotesIds = [...new Set(contenedores.map(x => x.lote_inventario_id))].sort((a,b) => a-b);
@@ -379,7 +457,8 @@ export class LogisticaService {
         await tx.$queryRawUnsafe('SELECT id FROM inventario_contenedores WHERE id=$1 FOR UPDATE', cid);
       }
       const recargados = await tx.inventario_contenedores.findMany({ where: { id: { in: ids } } });
-      if (recargados.some(x => x.estado !== 'VERIFICADO' || x.saldo_kg.lte(0))) {
+      if (recargados.some(x => x.estado !== 'VERIFICADO' || x.saldo_kg.lte(0) ||
+          !x.saldo_kg.eq(reservasPorContenedor.get(x.id)?.cantidad_kg ?? D(-1)))) {
         throw new ConflictException('Seleccionaste un contenedor sin saldo o pendiente de verificación física.');
       }
       const asignacionesAnteriores = await tx.entrega_contenedores.findMany({
@@ -463,8 +542,8 @@ export class LogisticaService {
         const opId = prevPorLote.get(detalle.lote_inventario_id);
         if (opId != null) comprometidoOP.set(opId, (comprometidoOP.get(opId) ?? D(0)).add(detalle.cantidad));
       }
-      if (comprometidoOV.add(nuevoTotal).gt(ov.cantidad)) {
-        throw new ConflictException('La OV no tiene saldo de entrega suficiente para esta carga.');
+      if (comprometidoOV.add(nuevoTotal).gt(ov.cantidad.add(ov.tolerancia_entrega_kg))) {
+        throw new ConflictException('La OV no tiene saldo de entrega suficiente dentro de su tolerancia autorizada.');
       }
       for (const [opId, kg] of porOP) {
         if (kg.add(comprometidoOP.get(opId) ?? D(0)).gt(autorizadoOP.get(opId)!)) {
@@ -518,11 +597,33 @@ export class LogisticaService {
       if (!entregas.length || entregas.some(e => !e.detalles.length)) {
         throw new ConflictException('Todas las entregas del viaje deben estar preparadas.');
       }
+      // La documentación puede vencer o quedar inválida ENTRE preparación y carga.
+      for (const entrega of entregas) {
+        await this.exigirOVListaParaEmbarque(tx, entrega.orden_venta_id);
+        for (const det of entrega.detalles) {
+          const lote = await tx.lotes_inventario.findUnique({
+            where: { id: det.lote_inventario_id },
+            select: { lote_produccion_id: true },
+          });
+          if (!lote?.lote_produccion_id || !(await this.expedienteValido(tx, lote.lote_produccion_id)))
+            throw new ConflictException('Hay un lote sin muestra final aprobada, certificado y liberación vigentes.');
+        }
+      }
       const detalles = entregas.flatMap(e => e.detalles);
       const asignados = await tx.entrega_contenedores.findMany({
         where: { entrega_material_id: { in: detalles.map(d => d.id) } },
       });
       if (!asignados.length) throw new ConflictException('No se identificaron contenedores cargados.');
+      const reservasCargadas = await tx.crm_ov_contenedores.findMany({
+        where: { estado: 'ACTIVA', contenedor_id: { in: asignados.map(x=>x.contenedor_id) } },
+      });
+      const porReserva = new Map(reservasCargadas.map(x=>[x.contenedor_id,x]));
+      for (const entrega of entregas) for (const det of entrega.detalles) {
+        const linea = asignados.filter(a=>a.entrega_material_id===det.id);
+        if (linea.some(a=>porReserva.get(a.contenedor_id)?.orden_venta_id!==entrega.orden_venta_id ||
+          !porReserva.get(a.contenedor_id)?.cantidad_kg.eq(a.cantidad_kg)))
+          throw new ConflictException('Un contenedor perdió su reserva física de OV antes de cargar.');
+      }
       compararCarga(asignados.length, detalles.reduce((s, x) => s.add(x.cantidad), D(0)),
         tipoVehiculo(vehiculo.tipo), vehiculo.capacidad_kg);
       const fisicos = await tx.inventario_contenedores.findMany({
@@ -563,6 +664,10 @@ export class LogisticaService {
       if (!entregas.length || entregas.some(e => e.estado_entrega !== 'BORRADOR' || !e.detalles.length)) {
         throw new ConflictException('El viaje contiene entregas no preparadas o ya despachadas.');
       }
+      // El despacho vuelve a validar manifiesto, cobertura de la OV y
+      // dictámenes/expedientes, sin confiar en la autorización de preparación.
+      for (const entrega of entregas)
+        await this.exigirOVListaParaEmbarque(tx, entrega.orden_venta_id);
       const detalles = entregas.flatMap(e => e.detalles);
       const asignados = await tx.entrega_contenedores.findMany({
         where: { entrega_material_id: { in: detalles.map(d => d.id) } },
@@ -577,6 +682,16 @@ export class LogisticaService {
         where: { id: { in: ids } },
       });
       const porContenedor = new Map(contenedores.map(x => [x.id,x]));
+      const reservasDespacho = await tx.crm_ov_contenedores.findMany({
+        where: { estado: 'ACTIVA', contenedor_id: { in: ids } },
+      });
+      const reservasDespachoPorId = new Map(reservasDespacho.map(x=>[x.contenedor_id,x]));
+      for (const entrega of entregas) for (const det of entrega.detalles) {
+        const seleccion = asignados.filter(x=>x.entrega_material_id===det.id);
+        if (seleccion.some(x=>reservasDespachoPorId.get(x.contenedor_id)?.orden_venta_id!==entrega.orden_venta_id ||
+          !reservasDespachoPorId.get(x.contenedor_id)?.cantidad_kg.eq(x.cantidad_kg)))
+          throw new ConflictException('Los envases ya no tienen reserva válida para la OV.');
+      }
       compararCarga(ids.length, detalles.reduce((s,x)=>s.add(x.cantidad),D(0)),
         tipoVehiculo(vehiculo.tipo),vehiculo.capacidad_kg);
       const certificables = await tx.lotes_inventario.findMany({

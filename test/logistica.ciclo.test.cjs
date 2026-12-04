@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { Prisma } = require('@prisma/client');
 const {
   tipoVehiculo, idSeguro, decimalPositivo, compararCarga, saldoFisicoUbicacion,
-  expedienteComercialApto, verificarRecepcion,
+  expedienteComercialApto, verificarRecepcion, verificarCoberturaOV,
 } = require('../dist/logistica/logistica.logic');
 const D = (s) => new Prisma.Decimal(String(s));
 
@@ -54,4 +54,25 @@ test('Recepción registra discrepancia y no inventa entrada física', () => {
   assert.equal(verificarRecepcion(D(1300),D(1295)).diferencia.toString(),'5');
   assert.equal(verificarRecepcion(D(1300),D(1300)).conciliado,true);
   assert.throws(() => verificarRecepcion(D(1300),D(1301)));
+});
+
+test('OV lista solo cuando los kg físicos están dentro de la tolerancia explícita', () => {
+  assert.throws(() => verificarCoberturaOV(D(2700),D(0),D(0)));
+  assert.throws(() => verificarCoberturaOV(D(2700),D(2690),D(0)));
+  assert.doesNotThrow(() => verificarCoberturaOV(D(2700),D(2690),D(10)));
+  assert.doesNotThrow(() => verificarCoberturaOV(D(2700),D(2710),D(10)));
+  assert.throws(() => verificarCoberturaOV(D(2700),D(2711),D(10)));
+  assert.throws(() => verificarCoberturaOV(D(2700),D(2689.9999),D(10)));
+  const salida = verificarCoberturaOV(D(2700),D(2690),D(10));
+  assert.equal(salida.diferencia.toString(),'-10');
+});
+
+test('Capacidad se calcula sumando varias OV en el mismo viaje', () => {
+  const o1=[D(900),D(900),D(900)];
+  const o2=[D(900),D(900),D(900),D(900)];
+  const todos=[...o1,...o2];
+  const suma=todos.reduce((t,x)=>t.add(x),D(0));
+  assert.equal(suma.toString(),'6300');
+  assert.doesNotThrow(()=>compararCarga(todos.length,suma,'TORTON',D(10000)));
+  assert.throws(()=>compararCarga(todos.length,suma,'TORTON',D(6000)));
 });
