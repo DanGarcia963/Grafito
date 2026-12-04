@@ -222,6 +222,23 @@ export class ProductionService {
       existencias(this.prisma),
     ]);
 
+    // Los kg comerciales no identifican un envase. Se consulta el kardex
+    // individual y la reserva ACTIVA exclusiva de cada contenedor.
+    const inventariosProducto = ordenes.flatMap(op =>
+      op.lotes_produccion.flatMap(lp => lp.inventario_obtenido.map(li => li.id)));
+    const contenedoresProducto = inventariosProducto.length
+      ? await this.prisma.inventario_contenedores.findMany({
+          where: { lote_inventario_id: { in: inventariosProducto }, saldo_kg: { gt: 0 }, estado: 'VERIFICADO' },
+          orderBy: [{ lote_inventario_id: 'asc' }, { codigo: 'asc' }],
+        })
+      : [];
+    const reservadosFisicos = contenedoresProducto.length
+      ? await this.prisma.crm_ov_contenedores.findMany({
+          where: { contenedor_id: { in: contenedoresProducto.map(x => x.id) }, estado: 'ACTIVA' },
+          select: { contenedor_id: true, orden_venta_id: true },
+        })
+      : [];
+    const porEnvase = new Map(reservadosFisicos.map(x => [x.contenedor_id, x.orden_venta_id]));
     const candidatos = ordenes
       .map((op) => {
         const salidaLotes = op.lotes_produccion.flatMap((lote) =>
@@ -289,6 +306,11 @@ export class ProductionService {
               cantidad_asignada_desde_esta_op:
                 actual?.cantidad_producto_terminado ??
                 new Prisma.Decimal(0),
+              contenedores_asignados_desde_esta_op: contenedoresProducto
+                .filter(c => idsInventario.has(c.lote_inventario_id)
+                  && porEnvase.get(c.id) === ov.id)
+                .map(c => c.id),
+              tolerancia_entrega_kg: ov.tolerancia_entrega_kg,
               unidad: ov.unidad,
             };
           });
@@ -311,6 +333,16 @@ export class ProductionService {
           ),
           sobreasignada: cantidadAsignada.gt(cantidadProducida),
           lotes: salidaLotes,
+          contenedores_disponibles: contenedoresProducto
+            .filter(c => idsInventario.has(c.lote_inventario_id))
+            .map(c => ({
+              id: c.id,
+              codigo: c.codigo,
+              lote_inventario_id: c.lote_inventario_id,
+              saldo_kg: c.saldo_kg,
+              ubicacion_id: c.ubicacion_id,
+              reserva_ov_id: porEnvase.get(c.id) ?? null,
+            })),
           ventas_asignadas: op.ventas_asignadas.map((asignacion) => ({
             orden_venta_id: asignacion.orden_venta_id,
             folio: asignacion.orden_venta.folio,
@@ -330,7 +362,11 @@ export class ProductionService {
 
   async asignarProductoTerminadoOV(id: number, b: any, u: Usuario) {
     const ventaId = idValido(b.orden_venta_id);
-    const cantidad = decimalCrm(b.cantidad_producto_terminado, 4, true);
+    if (!Array.isArray(b.contenedor_ids) || b.contenedor_ids.length > 500)
+      throw new BadRequestException('Selecciona los contenedores físicos que respaldan esta OV.');
+    const idsContenedores: number[] = b.contenedor_ids.map((x:unknown) => idValido(x));
+    if (new Set(idsContenedores).size !== idsContenedores.length)
+      throw new BadRequestException('Hay contenedores repetidos en la selección.');
     const data = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT "id_Orden_Produc" FROM ordenes_produccion WHERE "id_Orden_Produc"=${id} FOR UPDATE`;
       await tx.$queryRaw`SELECT id FROM crm_ordenes_venta WHERE id=${ventaId} FOR UPDATE`;
@@ -399,6 +435,34 @@ export class ProductionService {
           'La OP no tiene producto terminado liberado disponible para asignar',
         );
 
+      // La cantidad comercial se deriva exclusivamente de los saldos físicos
+      // y no de un campo manual, para que nadie reserve kg inexistentes.
+      const contenedoresActuales = idsContenedores.length
+        ? await tx.inventario_contenedores.findMany({ where: { id: { in: idsContenedores } } })
+        : [];
+      if (contenedoresActuales.length !== idsContenedores.length)
+        throw new BadRequestException('Uno o más contenedores no existen.');
+      for (const contenedorId of [...idsContenedores].sort((a,b)=>a-b))
+        await tx.$queryRaw`SELECT id FROM inventario_contenedores WHERE id=${contenedorId} FOR UPDATE`;
+      const contenedoresRecargados = idsContenedores.length
+        ? await tx.inventario_contenedores.findMany({ where: { id: { in: idsContenedores } } })
+        : [];
+      if (contenedoresRecargados.some(c =>
+        !idsInventario.includes(c.lote_inventario_id) ||
+        c.estado !== 'VERIFICADO' || c.saldo_kg.lte(0)))
+        throw new ConflictException('Solo puedes asignar contenedores verificados, con producto liberado, de esta OP.');
+      const ajenas = idsContenedores.length
+        ? await tx.crm_ov_contenedores.findMany({
+            where: {
+              contenedor_id: { in: idsContenedores }, estado: 'ACTIVA',
+              NOT: { orden_venta_id: ventaId, orden_produccion_id: id },
+            },
+            select: { contenedor_id: true },
+          }) : [];
+      if (ajenas.length)
+        throw new ConflictException('Un contenedor ya está reservado para otra OV.');
+      const cantidad = contenedoresRecargados.reduce(
+        (sum, c) => sum.add(c.saldo_kg), new Prisma.Decimal(0));
       const llave = {
         orden_venta_id_orden_produccion_id: {
           orden_venta_id: ventaId,
@@ -430,7 +494,7 @@ export class ProductionService {
         },
         _sum: { cantidad_producto_terminado: true },
       });
-      const maximoPendienteOV = ov.cantidad.sub(
+      const maximoPendienteOV = ov.cantidad.add(ov.tolerancia_entrega_kg).sub(
         asignadoAOtrasOP._sum.cantidad_producto_terminado ?? 0,
       );
       const cantidadActual =
@@ -444,7 +508,35 @@ export class ProductionService {
           `La OV solo requiere ${Prisma.Decimal.max(maximoPendienteOV, 0).toString()} ${ov.unidad} adicionales`,
         );
 
+      const anterioresEnvases = await tx.crm_ov_contenedores.findMany({
+        where: { orden_venta_id: ventaId, orden_produccion_id: id, estado: 'ACTIVA' },
+      });
+      const seleccion = new Set(idsContenedores);
+      const quitados = anterioresEnvases.filter(x => !seleccion.has(x.contenedor_id));
+      if (quitados.length) {
+        // Una carga preparada, incluso histórica, no se reasigna silenciosamente.
+        const enEntrega = await tx.entrega_contenedores.count({
+          where: { contenedor_id: { in: quitados.map(x => x.contenedor_id) } },
+        });
+        if (enEntrega)
+          throw new ConflictException('No puedes desasignar un envase utilizado por una entrega. Cancela y concilia documentalmente.');
+      }
+      const yaAsignados = new Set(anterioresEnvases.map(x => x.contenedor_id));
+      const nuevos = contenedoresRecargados.filter(x => !yaAsignados.has(x.id));
       const ahora = new Date();
+      if (quitados.length)
+        await tx.crm_ov_contenedores.updateMany({
+          where: { id: { in: quitados.map(x => x.id) }, estado: 'ACTIVA' },
+          data: { estado: 'LIBERADA', desasignado_por: u.usuario, desasignado_en: ahora },
+        });
+      if (nuevos.length)
+        await tx.crm_ov_contenedores.createMany({
+          data: nuevos.map(x => ({
+            orden_venta_id: ventaId, orden_produccion_id: id,
+            contenedor_id: x.id, cantidad_kg: x.saldo_kg,
+            estado: 'ACTIVA', creado_por: u.usuario,
+          })),
+        });
       const asignacion = existente
         ? await tx.crm_ordenes_venta_produccion.update({
             where: llave,
@@ -474,6 +566,8 @@ export class ProductionService {
           detalle: JSON.stringify({
             orden_venta_id: ventaId,
             cantidad_producto_terminado: cantidad.toString(),
+            contenedor_ids: idsContenedores,
+            contenedores_desasignados: quitados.map(x => x.contenedor_id),
             unidad: op.unidad,
             realizado_por: u.usuario,
           }),
