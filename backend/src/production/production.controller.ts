@@ -45,6 +45,11 @@ export class ProductionController {
   ) {
     return this.productionService.asignarProductoTerminadoOV(id, b, r.usuario);
   }
+  @Areas('produccion', 'calidad')
+  @Get('ordenes/:id/auditoria-cadena')
+  auditoriaCadena(@Param('id', ParseIntPipe) id: number) {
+    return this.productionService.auditoriaCadena(id);
+  }
   @Areas('produccion') @Post('ordenes') crearOrden(
     @Body() b: any,
     @Req() r: any,
