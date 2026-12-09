@@ -1085,6 +1085,140 @@ export class ProductionService {
     this.eventos.notificar('TANQUE_ACTUALIZADO', {});
     return { success: true, data };
   }
+  /**
+   * Auditoría de lectura: muestra la cadena real de trazabilidad sin fabricar
+   * relaciones redundantes ni cambiar estados. No considera la ausencia de
+   * tanque/datos de arranque como error en un LP PENDIENTE.
+   */
+  async auditoriaCadena(opId: number) {
+    const op = await this.prisma.ordenes_produccion.findUnique({
+      where: { id_Orden_Produc: opId },
+      include: {
+        reservas_material: {
+          include: {
+            lote: { select: {
+              id: true, folio: true, origen: true,
+              recepcion_id: true, orden_venta_id: true, lote_produccion_id: true,
+            } },
+          },
+        },
+        ventas_asignadas: {
+          include: { orden_venta: { select: {
+            id: true, folio: true, estado: true, cantidad: true, unidad: true,
+          } } },
+        },
+        lotes_produccion: {
+          include: {
+            inventario_obtenido: {
+              include: { movimientos: { select: {
+                tipo: true, cantidad: true, lote_produccion_id: true,
+              } } },
+            },
+            movimientos: { select: {
+              tipo: true, cantidad: true, reserva_id: true, lote_inventario_id: true,
+            } },
+          },
+        },
+      },
+    });
+    if (!op) throw new NotFoundException('OP no encontrada.');
+    const alertas: Array<{ nivel: 'ERROR' | 'AVISO' | 'INFO'; codigo: string; detalle: string }> = [];
+    const marcar = (nivel: 'ERROR' | 'AVISO' | 'INFO', codigo: string, detalle: string) =>
+      alertas.push({ nivel, codigo, detalle });
+    const finalizada = op.estado_Plan === 'FINALIZADA';
+    const reservaIds = new Set(op.reservas_material.map(x => x.id));
+    if (!op.reservas_material.length)
+      marcar('ERROR', 'OP_SIN_MP', 'La OP no tiene reservas que identifiquen la materia prima de origen.');
+    if (!op.lotes_produccion.length)
+      marcar(finalizada ? 'ERROR' : 'INFO', 'OP_SIN_LP',
+        'La OP aún no tiene LP relacionados. Se completará cuando inicie producción.');
+    if (finalizada && (!op.fecha_Inicio_Produccion || !op.fecha_Termino_Real))
+      marcar('ERROR', 'OP_FECHAS', 'La OP finalizada carece de fechas de inicio o término.');
+    const entradas = op.lotes_produccion.flatMap(lp => lp.inventario_obtenido);
+    const envases = entradas.length
+      ? await this.prisma.inventario_contenedores.findMany({
+          where: { lote_inventario_id: { in: entradas.map(pt => pt.id) } },
+          select: {
+            id: true, codigo: true, lote_inventario_id: true,
+            peso_inicial_kg: true, saldo_kg: true,
+          },
+        }) : [];
+    const detalleLotes = op.lotes_produccion.map(lp => {
+      const consumos = lp.movimientos.filter(m => m.tipo === 'SALIDA_CONSUMO');
+      const fuenteMP = consumos.map(m => op.reservas_material.find(r =>
+        r.id === m.reserva_id && r.lote_inventario_id === m.lote_inventario_id));
+      if (lp.estado === 'PENDIENTE') {
+        marcar('INFO', 'LP_PENDIENTE', `LP ${lp.no_Lote}: puede carecer de tanque, carga y fecha hasta su arranque.`);
+      } else if (!lp.fecha_inicio || lp.cantidad_Cargada == null || lp.cantidad_Cargada.lte(0)) {
+        marcar('ERROR', 'LP_ARRANQUE_INCOMPLETO', `LP ${lp.no_Lote}: faltan fecha o kg cargados.`);
+      }
+      if (lp.estado !== 'PENDIENTE' && !consumos.length)
+        marcar('ERROR', 'LP_SIN_CONSUMOS', `LP ${lp.no_Lote}: no hay SALIDA_CONSUMO ligada a MP.`);
+      if (fuenteMP.some(x => !x))
+        marcar('ERROR', 'LP_CONSUMO_AJENO', `LP ${lp.no_Lote}: al menos un consumo no proviene de una reserva de esta OP.`);
+      if (lp.estado === 'FINALIZADO' && !lp.fecha_fin)
+        marcar('ERROR', 'LP_SIN_FIN', `LP ${lp.no_Lote}: estado FINALIZADO sin fecha de término.`);
+      if (lp.estado === 'FINALIZADO' && lp.inventario_obtenido.length !== 1)
+        marcar('ERROR', 'LP_PT_CARDINALIDAD',
+          `LP ${lp.no_Lote}: debe generar un solo lote PT/F.E.; actualmente tiene ${lp.inventario_obtenido.length}.`);
+      const salida = lp.inventario_obtenido.map(pt => {
+        const eventosEntrada = pt.movimientos.filter(m =>
+          m.tipo === 'ENTRADA_PRODUCCION' && m.lote_produccion_id === lp.id_Lote_Produccion);
+        const kgEntradas = eventosEntrada.reduce((n,m) => n.add(m.cantidad), new Prisma.Decimal(0));
+        const fisicos = envases.filter(c => c.lote_inventario_id === pt.id);
+        const kgEnvases = fisicos.reduce((n,c) => n.add(c.peso_inicial_kg), new Prisma.Decimal(0));
+        if (pt.origen !== 'PRODUCCION' || pt.lote_produccion_id !== lp.id_Lote_Produccion)
+          marcar('ERROR', 'PT_ORIGEN', `PT ${pt.folio}: origen/LP no coinciden.`);
+        if (eventosEntrada.length !== 1 || kgEntradas.lte(0))
+          marcar('ERROR', 'PT_MOVIMIENTO', `PT ${pt.folio}: se esperaba una ENTRADA_PRODUCCION positiva.`);
+        if (op.unidad === 'Kilogramos' && fisicos.length && !kgEnvases.eq(kgEntradas))
+          marcar('ERROR', 'PT_CONTENEDORES_KG', `PT ${pt.folio}: envases iniciales ${kgEnvases} kg, entrada ${kgEntradas} kg.`);
+        if (op.unidad === 'Kilogramos' && !fisicos.length)
+          marcar('AVISO', 'PT_SIN_ENVASES', `PT ${pt.folio}: no tiene contenedores individualizados (revisar si es registro histórico).`);
+        return { id: pt.id, folio: pt.folio, condicion: pt.condicion,
+          origen: pt.origen, kg_entrada: kgEntradas.toString(),
+          kg_contenedores_iniciales: kgEnvases.toString(),
+          contenedores: fisicos.map(c => ({ id: c.id, codigo: c.codigo, saldo_kg: c.saldo_kg.toString() })) };
+      });
+      return {
+        id: lp.id_Lote_Produccion, folio: lp.no_Lote, estado: lp.estado,
+        calidad: lp.estado_Calida, cantidad_cargada: lp.cantidad_Cargada?.toString() ?? null,
+        origen_mp: consumos.map(m => ({
+          lote_inventario_id: m.lote_inventario_id,
+          folio: op.reservas_material.find(r => r.lote_inventario_id === m.lote_inventario_id)?.lote.folio ?? null,
+          reserva_id: m.reserva_id, kg_consumidos: m.cantidad.toString(),
+        })),
+        producto_terminado: salida,
+      };
+    });
+    const asignacionesFisicas = await this.prisma.crm_ov_contenedores.findMany({
+      where: { orden_produccion_id: opId, estado: 'ACTIVA' },
+      select: { orden_venta_id: true, cantidad_kg: true },
+    });
+    const detalleOV = op.ventas_asignadas.map(a => {
+      const kgFisicos = asignacionesFisicas.filter(x => x.orden_venta_id === a.orden_venta_id)
+        .reduce((n,x) => n.add(x.cantidad_kg), new Prisma.Decimal(0));
+      if (!kgFisicos.eq(a.cantidad_producto_terminado))
+        marcar('AVISO', 'OV_KG_VS_CONTENEDORES',
+          `OV ${a.orden_venta.folio}: OP registra ${a.cantidad_producto_terminado} kg asignados, pero ${kgFisicos} kg de envases físicos. Revisar reserva legacy o discrepancia.`);
+      return { id: a.orden_venta_id, folio: a.orden_venta.folio,
+        kg_asignados: a.cantidad_producto_terminado.toString(),
+        kg_contenedores: kgFisicos.toString() };
+    });
+    return { success: true, data: {
+      op: { id: op.id_Orden_Produc, folio: op.no_Orden_Produc, estado: op.estado_Plan },
+      materia_prima: op.reservas_material.map(r => ({
+        id: r.lote_inventario_id, folio: r.lote.folio, origen: r.lote.origen,
+        recepcion_id: r.lote.recepcion_id, origen_lp_id: r.lote.lote_produccion_id,
+        ov_material_entrada_id: r.lote.orden_venta_id,
+        reserva_id: r.id, kg_reservados: r.cantidad.toString(), estado_reserva: r.estado,
+      })),
+      lotes_produccion: detalleLotes, ordenes_venta: detalleOV,
+      alertas, errores: alertas.filter(a => a.nivel === 'ERROR').length,
+      avisos: alertas.filter(a => a.nivel === 'AVISO').length,
+    } };
+  }
+
   async catalogos() {
     const [productos, personas, ubicaciones] = await Promise.all([
       this.prisma.productos_materiales.findMany({
