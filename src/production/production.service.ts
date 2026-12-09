@@ -987,13 +987,10 @@ export class ProductionService {
     const data = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`apertura:${folio}`}))::text`;
       const previo = await tx.lotes_inventario.findUnique({ where: { folio } });
-      if (previo) {
-        if (previo.origen !== 'APERTURA')
-          throw new ConflictException(
-            'El folio ya pertenece a otro movimiento',
-          );
-        return previo;
-      }
+      if (previo)
+        throw new ConflictException(
+          `Ya existe el lote de inventario ${previo.folio} (ID ${previo.id}). Consulta su kardex antes de registrar otra apertura.`,
+        );
       const producto = await tx.productos_materiales.findUnique({
         where: { id_Produc_Mater: idValido(b.producto_id) },
       });
@@ -1005,6 +1002,15 @@ export class ProductionService {
         propiedad === 'DE_CLIENTE' ? idValido(b.propietario_id) : null;
       if (propiedad === 'DE_CLIENTE' && !propietarioId)
         throw new BadRequestException('Selecciona el propietario del material');
+      if (propietarioId) {
+        const propietario = await tx.personas.findUnique({
+          where: { id_Persona: propietarioId },
+          select: { estatus: true, tipo_persona: true },
+        });
+        if (!propietario || propietario.estatus !== 'ACTIVO' ||
+            !['CLIENTE','PROSPECTO'].includes(propietario.tipo_persona.toUpperCase()))
+          throw new BadRequestException('El propietario de material ajeno debe ser un cliente o prospecto activo.');
+      }
       if (propiedad === 'PROPIO' && b.propietario_id)
         throw new BadRequestException(
           'El inventario propio no lleva cliente propietario',
@@ -1088,6 +1094,140 @@ export class ProductionService {
     this.eventos.notificar('TANQUE_ACTUALIZADO', {});
     return { success: true, data };
   }
+  /**
+   * Auditoría de lectura: muestra la cadena real de trazabilidad sin fabricar
+   * relaciones redundantes ni cambiar estados. No considera la ausencia de
+   * tanque/datos de arranque como error en un LP PENDIENTE.
+   */
+  async auditoriaCadena(opId: number) {
+    const op = await this.prisma.ordenes_produccion.findUnique({
+      where: { id_Orden_Produc: opId },
+      include: {
+        reservas_material: {
+          include: {
+            lote: { select: {
+              id: true, folio: true, origen: true,
+              recepcion_id: true, orden_venta_id: true, lote_produccion_id: true,
+            } },
+          },
+        },
+        ventas_asignadas: {
+          include: { orden_venta: { select: {
+            id: true, folio: true, estado: true, cantidad: true, unidad: true,
+          } } },
+        },
+        lotes_produccion: {
+          include: {
+            inventario_obtenido: {
+              include: { movimientos: { select: {
+                tipo: true, cantidad: true, lote_produccion_id: true,
+              } } },
+            },
+            movimientos: { select: {
+              tipo: true, cantidad: true, reserva_id: true, lote_inventario_id: true,
+            } },
+          },
+        },
+      },
+    });
+    if (!op) throw new NotFoundException('OP no encontrada.');
+    const alertas: Array<{ nivel: 'ERROR' | 'AVISO' | 'INFO'; codigo: string; detalle: string }> = [];
+    const marcar = (nivel: 'ERROR' | 'AVISO' | 'INFO', codigo: string, detalle: string) =>
+      alertas.push({ nivel, codigo, detalle });
+    const finalizada = op.estado_Plan === 'FINALIZADA';
+    const reservaIds = new Set(op.reservas_material.map(x => x.id));
+    if (!op.reservas_material.length)
+      marcar('ERROR', 'OP_SIN_MP', 'La OP no tiene reservas que identifiquen la materia prima de origen.');
+    if (!op.lotes_produccion.length)
+      marcar(finalizada ? 'ERROR' : 'INFO', 'OP_SIN_LP',
+        'La OP aún no tiene LP relacionados. Se completará cuando inicie producción.');
+    if (finalizada && (!op.fecha_Inicio_Produccion || !op.fecha_Termino_Real))
+      marcar('ERROR', 'OP_FECHAS', 'La OP finalizada carece de fechas de inicio o término.');
+    const entradas = op.lotes_produccion.flatMap(lp => lp.inventario_obtenido);
+    const envases = entradas.length
+      ? await this.prisma.inventario_contenedores.findMany({
+          where: { lote_inventario_id: { in: entradas.map(pt => pt.id) } },
+          select: {
+            id: true, codigo: true, lote_inventario_id: true,
+            peso_inicial_kg: true, saldo_kg: true,
+          },
+        }) : [];
+    const detalleLotes = op.lotes_produccion.map(lp => {
+      const consumos = lp.movimientos.filter(m => m.tipo === 'SALIDA_CONSUMO');
+      const fuenteMP = consumos.map(m => op.reservas_material.find(r =>
+        r.id === m.reserva_id && r.lote_inventario_id === m.lote_inventario_id));
+      if (lp.estado === 'PENDIENTE') {
+        marcar('INFO', 'LP_PENDIENTE', `LP ${lp.no_Lote}: puede carecer de tanque, carga y fecha hasta su arranque.`);
+      } else if (!lp.fecha_inicio || lp.cantidad_Cargada == null || lp.cantidad_Cargada.lte(0)) {
+        marcar('ERROR', 'LP_ARRANQUE_INCOMPLETO', `LP ${lp.no_Lote}: faltan fecha o kg cargados.`);
+      }
+      if (lp.estado !== 'PENDIENTE' && !consumos.length)
+        marcar('ERROR', 'LP_SIN_CONSUMOS', `LP ${lp.no_Lote}: no hay SALIDA_CONSUMO ligada a MP.`);
+      if (fuenteMP.some(x => !x))
+        marcar('ERROR', 'LP_CONSUMO_AJENO', `LP ${lp.no_Lote}: al menos un consumo no proviene de una reserva de esta OP.`);
+      if (lp.estado === 'FINALIZADO' && !lp.fecha_fin)
+        marcar('ERROR', 'LP_SIN_FIN', `LP ${lp.no_Lote}: estado FINALIZADO sin fecha de término.`);
+      if (lp.estado === 'FINALIZADO' && lp.inventario_obtenido.length !== 1)
+        marcar('ERROR', 'LP_PT_CARDINALIDAD',
+          `LP ${lp.no_Lote}: debe generar un solo lote PT/F.E.; actualmente tiene ${lp.inventario_obtenido.length}.`);
+      const salida = lp.inventario_obtenido.map(pt => {
+        const eventosEntrada = pt.movimientos.filter(m =>
+          m.tipo === 'ENTRADA_PRODUCCION' && m.lote_produccion_id === lp.id_Lote_Produccion);
+        const kgEntradas = eventosEntrada.reduce((n,m) => n.add(m.cantidad), new Prisma.Decimal(0));
+        const fisicos = envases.filter(c => c.lote_inventario_id === pt.id);
+        const kgEnvases = fisicos.reduce((n,c) => n.add(c.peso_inicial_kg), new Prisma.Decimal(0));
+        if (pt.origen !== 'PRODUCCION' || pt.lote_produccion_id !== lp.id_Lote_Produccion)
+          marcar('ERROR', 'PT_ORIGEN', `PT ${pt.folio}: origen/LP no coinciden.`);
+        if (eventosEntrada.length !== 1 || kgEntradas.lte(0))
+          marcar('ERROR', 'PT_MOVIMIENTO', `PT ${pt.folio}: se esperaba una ENTRADA_PRODUCCION positiva.`);
+        if (op.unidad === 'Kilogramos' && fisicos.length && !kgEnvases.eq(kgEntradas))
+          marcar('ERROR', 'PT_CONTENEDORES_KG', `PT ${pt.folio}: envases iniciales ${kgEnvases} kg, entrada ${kgEntradas} kg.`);
+        if (op.unidad === 'Kilogramos' && !fisicos.length)
+          marcar('AVISO', 'PT_SIN_ENVASES', `PT ${pt.folio}: no tiene contenedores individualizados (revisar si es registro histórico).`);
+        return { id: pt.id, folio: pt.folio, condicion: pt.condicion,
+          origen: pt.origen, kg_entrada: kgEntradas.toString(),
+          kg_contenedores_iniciales: kgEnvases.toString(),
+          contenedores: fisicos.map(c => ({ id: c.id, codigo: c.codigo, saldo_kg: c.saldo_kg.toString() })) };
+      });
+      return {
+        id: lp.id_Lote_Produccion, folio: lp.no_Lote, estado: lp.estado,
+        calidad: lp.estado_Calida, cantidad_cargada: lp.cantidad_Cargada?.toString() ?? null,
+        origen_mp: consumos.map(m => ({
+          lote_inventario_id: m.lote_inventario_id,
+          folio: op.reservas_material.find(r => r.lote_inventario_id === m.lote_inventario_id)?.lote.folio ?? null,
+          reserva_id: m.reserva_id, kg_consumidos: m.cantidad.toString(),
+        })),
+        producto_terminado: salida,
+      };
+    });
+    const asignacionesFisicas = await this.prisma.crm_ov_contenedores.findMany({
+      where: { orden_produccion_id: opId, estado: 'ACTIVA' },
+      select: { orden_venta_id: true, cantidad_kg: true },
+    });
+    const detalleOV = op.ventas_asignadas.map(a => {
+      const kgFisicos = asignacionesFisicas.filter(x => x.orden_venta_id === a.orden_venta_id)
+        .reduce((n,x) => n.add(x.cantidad_kg), new Prisma.Decimal(0));
+      if (!kgFisicos.eq(a.cantidad_producto_terminado))
+        marcar('AVISO', 'OV_KG_VS_CONTENEDORES',
+          `OV ${a.orden_venta.folio}: OP registra ${a.cantidad_producto_terminado} kg asignados, pero ${kgFisicos} kg de envases físicos. Revisar reserva legacy o discrepancia.`);
+      return { id: a.orden_venta_id, folio: a.orden_venta.folio,
+        kg_asignados: a.cantidad_producto_terminado.toString(),
+        kg_contenedores: kgFisicos.toString() };
+    });
+    return { success: true, data: {
+      op: { id: op.id_Orden_Produc, folio: op.no_Orden_Produc, estado: op.estado_Plan },
+      materia_prima: op.reservas_material.map(r => ({
+        id: r.lote_inventario_id, folio: r.lote.folio, origen: r.lote.origen,
+        recepcion_id: r.lote.recepcion_id, origen_lp_id: r.lote.lote_produccion_id,
+        ov_material_entrada_id: r.lote.orden_venta_id,
+        reserva_id: r.id, kg_reservados: r.cantidad.toString(), estado_reserva: r.estado,
+      })),
+      lotes_produccion: detalleLotes, ordenes_venta: detalleOV,
+      alertas, errores: alertas.filter(a => a.nivel === 'ERROR').length,
+      avisos: alertas.filter(a => a.nivel === 'AVISO').length,
+    } };
+  }
+
   async catalogos() {
     const [productos, personas, ubicaciones] = await Promise.all([
       this.prisma.productos_materiales.findMany({
@@ -1097,15 +1237,28 @@ export class ProductionService {
           UM: true,
           configuracion_operativa: true,
         },
+        orderBy: { nombre_Producto: 'asc' },
       }),
       this.prisma.personas.findMany({
-        select: { id_Persona: true, nombre: true },
+        where: { estatus: 'ACTIVO' },
+        select: { id_Persona: true, nombre: true, tipo_persona: true },
+        orderBy: { nombre: 'asc' },
       }),
       this.prisma.inventario_ubicaciones.findMany({
         where: { activo: true, tipo: { not: 'TANQUE' } },
       }),
     ]);
-    return { success: true, productos, personas, ubicaciones };
+    // La función de cada selector es distinta. "personas" se conserva por
+    // compatibilidad; las pantallas nuevas usan únicamente listas tipificadas.
+    const clientes = personas.filter(p =>
+      ['CLIENTE','PROSPECTO'].includes(p.tipo_persona.toUpperCase()));
+    const remitentes = personas.filter(p =>
+      ['CLIENTE','PROSPECTO','PROVEEDOR','GENERADOR','TRANSPORTISTA'].includes(p.tipo_persona.toUpperCase()));
+    const responsables_produccion = personas.filter(p =>
+      ['EMPLEADO','PERSONAL','PRODUCCION','OPERADOR_PRODUCCION','RESPONSABLE_PRODUCCION','JEFE_PRODUCCION'].includes(p.tipo_persona.toUpperCase()));
+    const laboratoristas = personas.filter(p => p.tipo_persona.toUpperCase() === 'LABORATORISTA');
+    return { success: true, productos, personas, clientes, remitentes,
+      responsables_produccion, laboratoristas, ubicaciones };
   }
   async stock(ovId?: string) {
     if (!ovId) return { success: true, data: await existencias(this.prisma) };
@@ -1152,11 +1305,10 @@ export class ProductionService {
       const existente = await tx.lotes_produccion.findUnique({
         where: { no_Lote: folio },
       });
-      if (existente) {
-        if (existente.estado === 'PENDIENTE' && !existente.orden_Produccion_id)
-          return existente;
-        throw new ConflictException('El folio ya está asociado a otro lote');
-      }
+      if (existente)
+        throw new ConflictException(
+          `Ya existe el LP ${existente.no_Lote} (ID ${existente.id_Lote_Produccion}, estado ${existente.estado}). Utiliza Vincular OP o Iniciar lote; no crees otro registro.`,
+        );
       const lote = await tx.lotes_produccion.create({
         data: {
           no_Lote: folio,
@@ -1259,7 +1411,10 @@ export class ProductionService {
           throw new BadRequestException(
             'Folio ocupado o lote pendiente sin vincular a esta OP',
           );
-        if (existente.estado !== 'PENDIENTE') return existente;
+        if (existente.estado !== 'PENDIENTE')
+          throw new ConflictException(
+            `El LP ${existente.no_Lote} ya fue iniciado (estado ${existente.estado}). No se crea un segundo lote.`,
+          );
         if (existente.tanque_id)
           throw new ConflictException(
             'El lote pendiente ya está asignado a un tanque',
@@ -1496,7 +1651,10 @@ export class ProductionService {
       const previo = await tx.lotes_inventario.findFirst({
         where: { lote_produccion_id: id },
       });
-      if (previo) return previo;
+      if (previo)
+        throw new ConflictException(
+          `Este LP ya tiene un PT registrado (${previo.folio}, inventario ID ${previo.id}). Consulta la descarga existente; no vuelvas a descargarlo.`,
+        );
       if (lote.estado !== 'EN_PROCESO' || !lote.tanque_id)
         throw new BadRequestException('Lote no disponible para descarga');
       if (
@@ -1737,16 +1895,28 @@ export class ProductionService {
     return { success: true, data };
   }
   async ubicacion(b: any) {
-    return {
-      success: true,
-      data: await this.prisma.inventario_ubicaciones.create({
-        data: {
-          codigo: texto(b.codigo, 50),
-          nombre: texto(b.nombre, 150),
-          tipo: 'ALMACEN',
+    const codigo = texto(b.codigo, 50).toUpperCase();
+    const nombre = texto(b.nombre, 150);
+    const data = await this.prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${'ubicacion:' + codigo}))::text`;
+      const previa = await tx.inventario_ubicaciones.findFirst({
+        where: {
+          OR: [
+            { codigo: { equals: codigo, mode: 'insensitive' } },
+            { nombre: { equals: nombre, mode: 'insensitive' } },
+          ],
         },
-      }),
-    };
+        select: { id: true, codigo: true, nombre: true },
+      });
+      if (previa)
+        throw new ConflictException(
+          `Ya existe la ubicación ${previa.codigo} — ${previa.nombre} (ID ${previa.id}). Selecciónala en el catálogo antes de crear otra.`,
+        );
+      return tx.inventario_ubicaciones.create({
+        data: { codigo, nombre, tipo: 'ALMACEN' },
+      });
+    });
+    return { success: true, data };
   }
   async recibirMaterial(b: any, u: Usuario) {
     const folio = texto(b.folio, 80),
@@ -1756,12 +1926,25 @@ export class ProductionService {
       const previo = await tx.lotes_llegada.findUnique({
         where: { no_lote: folio },
       });
-      if (previo) return previo;
+      if (previo)
+        throw new ConflictException(
+          `Ya existe la recepción ${previo.no_lote} (ID ${previo.id}). Abre su checklist en lugar de dar de alta otra llegada.`,
+        );
       const remitente = idValido(b.remitente_id),
         producto = await tx.productos_materiales.findUnique({
           where: { id_Produc_Mater: idValido(b.producto_id) },
         });
       if (!producto) throw new BadRequestException('Producto inválido');
+      const personaRemitente = await tx.personas.findUnique({
+        where: { id_Persona: remitente },
+        select: { id_Persona: true, estatus: true, tipo_persona: true },
+      });
+      if (!personaRemitente || personaRemitente.estatus !== 'ACTIVO' ||
+          !['CLIENTE','PROSPECTO','PROVEEDOR','GENERADOR','TRANSPORTISTA'].includes(personaRemitente.tipo_persona.toUpperCase()))
+        throw new BadRequestException('Selecciona un cliente o proveedor remitente activo. No se permite personal interno o laboratoristas como remitentes.');
+      if (b.propiedad === 'DE_CLIENTE' &&
+          !['CLIENTE','PROSPECTO'].includes(personaRemitente.tipo_persona.toUpperCase()))
+        throw new BadRequestException('La propiedad de cliente debe vincularse a una persona de tipo CLIENTE o PROSPECTO.');
       if (!['PROPIO', 'DE_CLIENTE'].includes(b.propiedad))
         throw new BadRequestException('Propiedad inválida');
       const ov = b.orden_venta_id
@@ -2153,7 +2336,15 @@ export class ProductionService {
       await tx.$queryRaw`SELECT "id_Orden_Produc" FROM ordenes_produccion WHERE "id_Orden_Produc"=${id} FOR UPDATE`;
       const op = await tx.ordenes_produccion.findUnique({
         where: { id_Orden_Produc: id },
-        include: { lotes_produccion: true, reservas_material: true },
+        include: {
+          lotes_produccion: {
+            include: {
+              inventario_obtenido: { include: { movimientos: true } },
+              movimientos: { select: { tipo: true, reserva_id: true, lote_inventario_id: true } },
+            },
+          },
+          reservas_material: true,
+        },
       });
       if (!op) throw new NotFoundException('Orden no encontrada');
       if (op.estado_Plan === estado) return op;
@@ -2169,6 +2360,34 @@ export class ProductionService {
         );
       if (estado === 'FINALIZADA' && !op.fecha_Inicio_Produccion)
         throw new BadRequestException('La orden aún no inició');
+      if (estado === 'FINALIZADA' &&
+          op.linea_Produccion?.trim().toUpperCase() === 'GRAFITO') {
+        if (!op.lotes_produccion.length)
+          throw new ConflictException('No puedes finalizar una OP sin LP relacionados. Inicia al menos un lote.');
+        const reservasOP = new Set(op.reservas_material.map(r => r.id));
+        for (const lp of op.lotes_produccion) {
+          if (lp.orden_Produccion_id !== op.id_Orden_Produc ||
+              lp.estado !== 'FINALIZADO' || !lp.fecha_inicio || !lp.fecha_fin ||
+              lp.cantidad_Cargada == null || lp.cantidad_Cargada.lte(0))
+            throw new ConflictException(
+              `El LP ${lp.no_Lote} está incompleto: revisa OP, fechas, carga y estado FINALIZADO.`);
+          const consumos = lp.movimientos.filter(m =>
+            m.tipo === 'SALIDA_CONSUMO' && m.reserva_id != null &&
+            reservasOP.has(m.reserva_id));
+          if (!consumos.length)
+            throw new ConflictException(
+              `El LP ${lp.no_Lote} no tiene movimientos de consumo vinculados a reservas de esta OP.`);
+          if (lp.inventario_obtenido.length !== 1)
+            throw new ConflictException(
+              `El LP ${lp.no_Lote} debe tener exactamente una salida de inventario (PT o F.E.); encontradas: ${lp.inventario_obtenido.length}.`);
+          const pt = lp.inventario_obtenido[0];
+          if (pt.origen !== 'PRODUCCION' || pt.lote_produccion_id !== lp.id_Lote_Produccion ||
+              !pt.movimientos.some(m => m.tipo === 'ENTRADA_PRODUCCION' &&
+                m.lote_produccion_id === lp.id_Lote_Produccion && m.cantidad.gt(0)))
+            throw new ConflictException(
+              `El PT ${pt.folio} no tiene un movimiento de entrada vinculado a su LP ${lp.no_Lote}.`);
+        }
+      }
       const motivo = texto(b.motivo, 4000);
       await bloquearMaterial(
         tx,
