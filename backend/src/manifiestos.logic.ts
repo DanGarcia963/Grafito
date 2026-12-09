@@ -33,7 +33,7 @@ export const ETIQUETAS_CHECKLIST = {
   destinoRazonSocial: 'Razón social del destino final',
   pesoDentroRango: 'Peso del pedido dentro de ±500 kg del peso de llegada',
   lineaProduccion: 'Línea de producción identificada',
-  certificadoTrazable: 'Certificado trazable con el inventario de la OV',
+  certificadoTrazable: 'Recepción de materia prima trazable a la OV',
   numeroCompra: 'Número de compra de la venta',
   registroBitacora: 'Registro en bitácora de residuos',
 } as const;
@@ -67,6 +67,7 @@ export function checklistPendiente(
   options: {
     esGkn: boolean;
     tieneOrdenVenta: boolean;
+    requiereRecepcion?: boolean;
     tienePesoEsperado: boolean;
   },
 ): string[] {
@@ -81,7 +82,10 @@ export function checklistPendiente(
   ];
   if (!options.esGkn)
     keys.push('transportistaAutorizacion', 'transportistaPlacas', 'transportistaRegistroSct');
-  if (options.tieneOrdenVenta) keys.push('certificadoTrazable', 'numeroCompra');
+  if (options.tieneOrdenVenta) {
+    if (options.requiereRecepcion !== false) keys.push('certificadoTrazable');
+    keys.push('numeroCompra');
+  }
   if (options.tienePesoEsperado) keys.push('pesoDentroRango');
   return keys.filter((key) => checklist[key] !== true).map((key) => ETIQUETAS_CHECKLIST[key]);
 }
