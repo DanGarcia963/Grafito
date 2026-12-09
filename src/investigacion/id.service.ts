@@ -1,4 +1,4 @@
-import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
+import { Injectable, BadRequestException, NotFoundException, ConflictException } from '@nestjs/common';
 import { abierta, bloquearOportunidad, cerradas, eventoCrm, reiniciarTecnico } from '../ventas/crm.workflow';
 import { randomUUID } from 'crypto';
 import { Prisma, muestras_estado_Muestra, productos_materiales_UM } from '@prisma/client';
@@ -44,7 +44,7 @@ export class InvestigacionService {
  async referencias(q:string){
   const whereNombre={contains:String(q||'').slice(0,100),mode:'insensitive' as const};
   return {success:true,productos:await this.prisma.productos_materiales.findMany({where:{nombre_Producto:whereNombre},select:{id_Produc_Mater:true,nombre_Producto:true,UM:true},take:50}),
-   clientes:await this.prisma.personas.findMany({where:{tipo_persona:{in:['CLIENTE','PROSPECTO'],mode:'insensitive'},nombre:whereNombre},select:{id_Persona:true,nombre:true},take:50})};
+   clientes:await this.prisma.personas.findMany({where:{estatus:'ACTIVO',tipo_persona:{in:['CLIENTE','PROSPECTO'],mode:'insensitive'},nombre:whereNombre},select:{id_Persona:true,nombre:true},take:50})};
  }
  async crearProducto(body:any,u:Usuario){
   const nombre=texto(body?.nombre,150);
@@ -52,7 +52,8 @@ export class InvestigacionService {
   const producto=await this.prisma.$transaction(async tx=>{
    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${nombre.toLocaleLowerCase('es-MX')}))::text`;
    const existente=await tx.productos_materiales.findFirst({where:{nombre_Producto:{equals:nombre,mode:'insensitive'}}});
-   if(existente){if(existente.UM!==body.UM)throw new BadRequestException('Ya existe un producto con ese nombre y otra unidad; selecciónalo del catálogo.');return existente;}
+   if(existente)throw new ConflictException(
+     `Ya existe el producto "${existente.nombre_Producto}" (ID ${existente.id_Produc_Mater}, unidad ${existente.UM}). Selecciónalo en el catálogo en vez de crear un duplicado.`);
    const creado=await tx.productos_materiales.create({data:{nombre_Producto:nombre,UM:body.UM as productos_materiales_UM}});
    await this.tiempos.evento(tx,{entidad:'MUESTRA_ID',entidad_id:0},1,'PRODUCTO_CATALOGO_CREADO',{id:creado.id_Produc_Mater,nombre:creado.nombre_Producto,usuario:u.usuario});
    return creado;
@@ -64,6 +65,17 @@ export class InvestigacionService {
   if(typeof activo!=='boolean')throw new BadRequestException('Activo debe ser booleano');
   const id=body.id==null?null:idValido(body.id);
   const result=await this.prisma.$transaction(async tx=>{
+   const previo = tipo === 'proceso'
+     ? await tx.id_procesos.findFirst({ where: {
+         nombre: { equals: nombre, mode: 'insensitive' },
+         ...(id ? { id: { not: id } } : {}),
+       }, select: { id: true } })
+     : await tx.id_viabilidades.findFirst({ where: {
+         nombre: { equals: nombre, mode: 'insensitive' },
+         ...(id ? { id: { not: id } } : {}),
+       }, select: { id: true } });
+   if (previo)
+     throw new ConflictException(`Ya existe este registro de catálogo (ID ${previo.id}). Selecciónalo para editarlo.`);
    let row:any;
    if(tipo==='proceso'){
     const data={nombre,activo,estandar_segundos:estandar(body.estandar_segundos)};
@@ -83,7 +95,7 @@ export class InvestigacionService {
   const result=await this.prisma.$transaction(async tx=>{
    const oportunidad=await bloquearOportunidad(tx,idValido(body.oportunidad_id),u);abierta(oportunidad);
    if(oportunidad.persona_id!==cliente)throw new BadRequestException('La muestra debe pertenecer a la cuenta de la oportunidad');
-   const [prod,cli,vend,v]=await Promise.all([tx.productos_materiales.findUnique({where:{id_Produc_Mater:producto}}),tx.personas.findFirst({where:{id_Persona:cliente,tipo_persona:{in:['CLIENTE','PROSPECTO'],mode:'insensitive'}}}),tx.personas.findUnique({where:{id_Persona:u.personaId}}),tx.id_viabilidades.findFirst({where:{id:viabilidad,activo:true}})]);
+   const [prod,cli,vend,v]=await Promise.all([tx.productos_materiales.findUnique({where:{id_Produc_Mater:producto}}),tx.personas.findFirst({where:{id_Persona:cliente,estatus:'ACTIVO',tipo_persona:{in:['CLIENTE','PROSPECTO'],mode:'insensitive'}}}),tx.personas.findUnique({where:{id_Persona:u.personaId}}),tx.id_viabilidades.findFirst({where:{id:viabilidad,activo:true}})]);
    if (!prod) throw new BadRequestException(`Producto no encontrado para id: ${producto}`);
 if (!cli) throw new BadRequestException(`Prospecto o cliente no encontrado para id: ${cliente}`);
 if (!vend) throw new BadRequestException(`Vendedor (personaId: ${u.personaId}) no encontrado`);
