@@ -1097,15 +1097,28 @@ export class ProductionService {
           UM: true,
           configuracion_operativa: true,
         },
+        orderBy: { nombre_Producto: 'asc' },
       }),
       this.prisma.personas.findMany({
-        select: { id_Persona: true, nombre: true },
+        where: { estatus: 'ACTIVO' },
+        select: { id_Persona: true, nombre: true, tipo_persona: true },
+        orderBy: { nombre: 'asc' },
       }),
       this.prisma.inventario_ubicaciones.findMany({
         where: { activo: true, tipo: { not: 'TANQUE' } },
       }),
     ]);
-    return { success: true, productos, personas, ubicaciones };
+    // La función de cada selector es distinta. "personas" se conserva por
+    // compatibilidad; las pantallas nuevas usan únicamente listas tipificadas.
+    const clientes = personas.filter(p =>
+      ['CLIENTE','PROSPECTO'].includes(p.tipo_persona.toUpperCase()));
+    const remitentes = personas.filter(p =>
+      ['CLIENTE','PROSPECTO','PROVEEDOR','GENERADOR','TRANSPORTISTA'].includes(p.tipo_persona.toUpperCase()));
+    const responsables_produccion = personas.filter(p =>
+      ['EMPLEADO','PERSONAL','PRODUCCION','OPERADOR_PRODUCCION','RESPONSABLE_PRODUCCION','JEFE_PRODUCCION'].includes(p.tipo_persona.toUpperCase()));
+    const laboratoristas = personas.filter(p => p.tipo_persona.toUpperCase() === 'LABORATORISTA');
+    return { success: true, productos, personas, clientes, remitentes,
+      responsables_produccion, laboratoristas, ubicaciones };
   }
   async stock(ovId?: string) {
     if (!ovId) return { success: true, data: await existencias(this.prisma) };
