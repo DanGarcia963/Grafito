@@ -241,6 +241,8 @@ const [loadingEspecificaciones, setLoadingEspecificaciones] = useState<boolean>(
 
   const [analistaNombre, setAnalistaNombre] = useState<string>('');
   const [analistaSeleccionadoId, setAnalistaSeleccionadoId] = useState<number | null>(null);
+  const [nuevoLaboratorista, setNuevoLaboratorista] = useState('');
+  const [registrandoLaboratorista, setRegistrandoLaboratorista] = useState(false);
 const [sugerenciasAnalistas, setSugerenciasAnalistas] = useState<any[]>([]);
 const [mostrarSugerencias, setMostrarSugerencias] = useState<boolean>(false);
 
@@ -1280,6 +1282,33 @@ const seleccionarAnalista = (id: number, nombre: string) => {
   setAnalistaNombre(nombre);
   setAnalistaSeleccionadoId(id);
   setMostrarSugerencias(false);
+};
+
+const crearLaboratorista = async () => {
+  const nombre = nuevoLaboratorista.trim();
+  if (nombre.length < 3) {
+    setErrorTiempo('Indica el nombre completo del laboratorista.');
+    return;
+  }
+  setRegistrandoLaboratorista(true);
+  setErrorTiempo('');
+  try {
+    const respuesta = await fetch(`${API_URL}/api/calidad/analistas`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nombre }),
+    });
+    const resultado = await respuesta.json();
+    if (!respuesta.ok || !resultado.success)
+      throw new Error(resultado.message || resultado.error || 'No se pudo registrar el laboratorista.');
+    seleccionarAnalista(resultado.data.id_Persona, resultado.data.nombre);
+    setNuevoLaboratorista('');
+    setSugerenciasAnalistas([]);
+  } catch (e) {
+    setErrorTiempo(e instanceof Error ? e.message : 'No se pudo registrar el laboratorista.');
+  } finally {
+    setRegistrandoLaboratorista(false);
+  }
 };
 
 const renderBadgeEstado = (estado: string) => {
@@ -2561,6 +2590,25 @@ return (
                           ))}
                         </ul>
                       )}
+                    </div>
+
+                    <div className="mt-2 space-y-2 rounded-xl border border-slate-700 p-3">
+                      <label className="block text-xs text-slate-400">
+                        ¿Laboratorista nuevo? Regístralo explícitamente antes de asignarlo.
+                        <input type="text" value={nuevoLaboratorista}
+                          onChange={(e)=>setNuevoLaboratorista(e.target.value)}
+                          placeholder="Nombre completo del nuevo laboratorista"
+                          className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                          maxLength={150} />
+                      </label>
+                      <button type="button" disabled={registrandoLaboratorista || nuevoLaboratorista.trim().length < 3}
+                        onClick={()=>void crearLaboratorista()}
+                        className="rounded-lg border border-cyan-700 px-3 py-2 text-xs text-cyan-200 disabled:opacity-50">
+                        {registrandoLaboratorista ? 'Verificando registro…' : 'Registrar laboratorista y seleccionarlo'}
+                      </button>
+                      <p className="text-xs text-slate-400">
+                        Si el nombre ya existe, el sistema avisará el ID y la categoría; no se crea otra persona.
+                      </p>
                     </div>
 
                     {/* Dictamen Final */}
