@@ -2107,6 +2107,25 @@ export class CrmService {
         ? new Prisma.Decimal(0) : decimalCrm(b.tolerancia_entrega_kg, 4, true);
       if (orden.unidad !== 'Kilogramos' && tolerancia.gt(0))
         throw new BadRequestException('La tolerancia por contenedor solo aplica a kilogramos.');
+      const justificacionTolerancia = String(b.justificacion_tolerancia ?? '').trim();
+      if (tolerancia.gt(0) &&
+          (justificacionTolerancia.length < 8 || justificacionTolerancia.length > 1200))
+        throw new BadRequestException(
+          'Una tolerancia mayor a cero requiere una justificación comercial de 8 a 1200 caracteres y referencia de compra. Revisa la autorización del cliente.',
+        );
+      const mismaReferencia = await tx.crm_ordenes_venta.findFirst({
+        where: {
+          id: { not: id }, persona_id: orden.persona_id,
+          estado: 'CONFIRMADA',
+          orden_cliente: { equals: ordenCliente, mode: 'insensitive' },
+        },
+        select: { id: true, folio: true },
+      });
+      if (mismaReferencia &&
+          ![true, 'true', 'on'].includes(b.confirmar_referencia_duplicada))
+        throw new ConflictException(
+          `El número de compra "${ordenCliente}" ya está registrado en la ${mismaReferencia.folio} (ID ${mismaReferencia.id}) del mismo cliente. Si el cliente realmente dividió su OC en varias OV, marca la confirmación de referencia compartida.`,
+        );
       const toleranciaMaxima = Prisma.Decimal.min(new Prisma.Decimal(50), orden.cantidad.mul('0.02'));
       if (tolerancia.gt(toleranciaMaxima))
         throw new BadRequestException(`La tolerancia máxima para esta OV es ${toleranciaMaxima.toFixed(4)} kg (2% o 50 kg, lo menor).`);
@@ -2155,7 +2174,15 @@ export class CrmService {
           estado: 'CONFIRMADA',
           fecha_confirmacion: confirmadaEn,
           fecha_compromiso: fechaCrm(b.fecha_compromiso),
-          observaciones: opc(b.observaciones),
+          observaciones: [
+            opc(b.observaciones),
+            ...(tolerancia.gt(0) ? [
+              `Tolerancia comercial: ±${tolerancia.toFixed(4)} kg. Justificación: ${justificacionTolerancia}`,
+            ] : []),
+            ...(mismaReferencia ? [
+              `Referencia de compra compartida con ${mismaReferencia.folio} (confirmado expresamente).`,
+            ] : []),
+          ].filter(Boolean).join('\n') || null,
           pedido_preparacion_detalle_id: pedidoPreparacionDetalleId,
           ...(especificaciones === undefined ? {} : { especificaciones }),
         },
