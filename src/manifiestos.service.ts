@@ -51,6 +51,22 @@ export class ManifiestosService {
     return valueText;
   }
 
+  private async validarOperador(tx: Prisma.TransactionClient, operadorId: number) {
+    const operador = await tx.personas.findUnique({
+      where: { id_Persona: operadorId },
+      select: { id_Persona: true, estatus: true, tipo_persona: true },
+    });
+    if (!operador || operador.estatus !== 'ACTIVO')
+      throw new BadRequestException('Selecciona un operador de transporte activo.');
+    const tipo = operador.tipo_persona.toUpperCase();
+    const claseValida = ['OPERADOR','CHOFER','CONDUCTOR','TRANSPORTISTA','OPERADOR_TRANSPORTE'].includes(tipo);
+    const utilizadoAnteriormente = claseValida ? true : Boolean(
+      await tx.manifiestos.count({ where: { operador_id: operadorId } }));
+    if (!claseValida && !utilizadoAnteriormente)
+      throw new BadRequestException('La persona seleccionada no es operador de transporte. Registra/corrige su categoría antes de asignar manifiestos.');
+    return operador;
+  }
+
   private entero(value: unknown, field: string, required = false): number | null {
     if (value == null || value === '') {
       if (required) throw new BadRequestException(`${field} es obligatorio.`);
@@ -216,9 +232,26 @@ export class ManifiestosService {
   }
 
   async catalogos(user: Usuario) {
+    const historicos = await this.prisma.manifiestos.findMany({
+      where: { operador_id: { not: null } },
+      select: { operador_id: true },
+      distinct: ['operador_id'],
+    });
+    const idsOperadoresHistoricos = historicos.flatMap(x =>
+      x.operador_id == null ? [] : [x.operador_id]);
     const [operadores, ordenes, clientes] = await Promise.all([
       this.prisma.personas.findMany({
-        where: { estatus: 'ACTIVO' },
+        where: {
+          estatus: 'ACTIVO',
+          OR: [
+            { tipo_persona: {
+              in: ['OPERADOR','CHOFER','CONDUCTOR','TRANSPORTISTA','OPERADOR_TRANSPORTE'],
+              mode: 'insensitive',
+            } },
+            ...(idsOperadoresHistoricos.length
+              ? [{ id_Persona: { in: idsOperadoresHistoricos } }] : []),
+          ],
+        },
         select: { id_Persona: true, nombre: true, tipo_persona: true },
         orderBy: { nombre: 'asc' },
       }),
@@ -373,10 +406,7 @@ export class ManifiestosService {
         select: { id_Persona: true },
       });
       if (!cliente) throw new NotFoundException('Cliente no encontrado o inactivo.');
-      const operador = await tx.personas.findFirst({
-        where: { id_Persona: operadorId, estatus: 'ACTIVO' },
-        select: { id_Persona: true },
-      });
+      const operador = await this.validarOperador(tx, operadorId);
       if (!operador) throw new NotFoundException('Operador no encontrado o inactivo.');
 
       const existente = orden
@@ -449,7 +479,7 @@ export class ManifiestosService {
       const current = await this.obtener(tx, id);
       this.exigirEstado(current, 'PEDIDO');
       const [operador, duplicate] = await Promise.all([
-        tx.personas.findFirst({ where: { id_Persona: operadorId, estatus: 'ACTIVO' }, select: { id_Persona: true } }),
+        this.validarOperador(tx, operadorId),
         tx.manifiestos.findFirst({ where: { no_Manifiesto: { equals: numero, mode: 'insensitive' }, id: { not: id } }, select: { id: true } }),
       ]);
       if (!operador) throw new NotFoundException('Operador no encontrado o inactivo.');
