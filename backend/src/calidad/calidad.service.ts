@@ -1415,18 +1415,25 @@ export class CalidadService {
 
   async buscarAnalistas(query: string) {
     try {
+      const historicos = await this.prisma.muestras.findMany({
+        where: { area_Muestra: 'CALIDAD', analista_id: { not: null } },
+        select: { analista_id: true },
+        distinct: ['analista_id'],
+      });
+      const idsHistoricos = historicos.flatMap(m =>
+        m.analista_id == null ? [] : [m.analista_id]);
       const analistas = await this.prisma.personas.findMany({
         where: {
-          nombre: {
-            contains: query,
-            mode: 'insensitive',
-          },
+          estatus: 'ACTIVO',
+          nombre: { contains: String(query ?? '').trim().slice(0,100), mode: 'insensitive' },
+          OR: [
+            { tipo_persona: { equals: 'LABORATORISTA', mode: 'insensitive' } },
+            ...(idsHistoricos.length ? [{ id_Persona: { in: idsHistoricos } }] : []),
+          ],
         },
-        take: 5, // Limitar resultados
-        select: {
-          id_Persona: true,
-          nombre: true,
-        },
+        take: 20,
+        orderBy: { nombre: 'asc' },
+        select: { id_Persona: true, nombre: true },
       });
 
       return {
