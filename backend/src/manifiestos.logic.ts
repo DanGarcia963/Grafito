@@ -55,8 +55,17 @@ export function pesoEnRango(
 
 export function pesoEsperado(
   override: Prisma.Decimal | number | string | null | undefined,
-  orden: { cantidad: Prisma.Decimal | number | string; unidad: string } | null | undefined,
+  orden: { cantidad: Prisma.Decimal | number | string; unidad: string; tipo_venta?: string } | null | undefined,
 ) {
+  // En SERVICIO_REGENERACION, la OV expresa PT neto. No usarlo como
+  // peso esperado de MP sucia que llega a Almacén. Los manifiestos históricos
+  // a menudo heredaron exactamente ese número en peso_pedido.
+  // Un peso de entrada esperado distinto, introducido explícitamente, sí
+  // puede utilizarse como referencia documental, pero no como cantidad PT.
+  if (orden?.tipo_venta === 'SERVICIO_REGENERACION') {
+    if (override == null || new Prisma.Decimal(override).eq(orden.cantidad)) return null;
+    return new Prisma.Decimal(override);
+  }
   if (override != null) return new Prisma.Decimal(override);
   if (orden?.unidad === 'Kilogramos') return new Prisma.Decimal(orden.cantidad);
   return null;
