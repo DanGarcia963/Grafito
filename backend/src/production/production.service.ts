@@ -1002,6 +1002,15 @@ export class ProductionService {
         propiedad === 'DE_CLIENTE' ? idValido(b.propietario_id) : null;
       if (propiedad === 'DE_CLIENTE' && !propietarioId)
         throw new BadRequestException('Selecciona el propietario del material');
+      if (propietarioId) {
+        const propietario = await tx.personas.findUnique({
+          where: { id_Persona: propietarioId },
+          select: { estatus: true, tipo_persona: true },
+        });
+        if (!propietario || propietario.estatus !== 'ACTIVO' ||
+            !['CLIENTE','PROSPECTO'].includes(propietario.tipo_persona.toUpperCase()))
+          throw new BadRequestException('El propietario de material ajeno debe ser un cliente o prospecto activo.');
+      }
       if (propiedad === 'PROPIO' && b.propietario_id)
         throw new BadRequestException(
           'El inventario propio no lleva cliente propietario',
@@ -1914,6 +1923,16 @@ export class ProductionService {
           where: { id_Produc_Mater: idValido(b.producto_id) },
         });
       if (!producto) throw new BadRequestException('Producto inválido');
+      const personaRemitente = await tx.personas.findUnique({
+        where: { id_Persona: remitente },
+        select: { id_Persona: true, estatus: true, tipo_persona: true },
+      });
+      if (!personaRemitente || personaRemitente.estatus !== 'ACTIVO' ||
+          !['CLIENTE','PROSPECTO','PROVEEDOR','GENERADOR','TRANSPORTISTA'].includes(personaRemitente.tipo_persona.toUpperCase()))
+        throw new BadRequestException('Selecciona un cliente o proveedor remitente activo. No se permite personal interno o laboratoristas como remitentes.');
+      if (b.propiedad === 'DE_CLIENTE' &&
+          !['CLIENTE','PROSPECTO'].includes(personaRemitente.tipo_persona.toUpperCase()))
+        throw new BadRequestException('La propiedad de cliente debe vincularse a una persona de tipo CLIENTE o PROSPECTO.');
       if (!['PROPIO', 'DE_CLIENTE'].includes(b.propiedad))
         throw new BadRequestException('Propiedad inválida');
       const ov = b.orden_venta_id
