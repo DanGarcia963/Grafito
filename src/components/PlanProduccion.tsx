@@ -14,7 +14,7 @@ export default function PlanProduccion({
   const [ventaSeleccionada, setVentaSeleccionada] = useState("");
   const [ventasDisponibles, setVentasDisponibles] = useState<any[]>([]);
   const [stock, setStock] = useState<any[]>([]),
-    [cat, setCat] = useState<any>({ productos: [], personas: [] }),
+    [cat, setCat] = useState<any>({ productos: [], responsables_produccion: [] }),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -156,15 +156,21 @@ export default function PlanProduccion({
             />
           </label>
           <label>
-            Responsable{" "}
+            Responsable de Producción{" "}
             <select required name="responsable_id" className="border p-2">
-              <option value="">Selecciona</option>
-              {cat.personas.map((p: any) => (
+              <option value="">Selecciona personal activo de Producción</option>
+              {(cat.responsables_produccion ?? []).map((p: any) => (
                 <option key={p.id_Persona} value={p.id_Persona}>
-                  {p.nombre}
+                  {p.nombre} · {p.tipo_persona}
                 </option>
               ))}
             </select>
+            {!cat.responsables_produccion?.length && (
+              <span className="block text-sm text-amber-700">
+                No hay personal de Producción habilitado. Revisa la clasificación de personas
+                antes de crear la OP; los clientes y laboratoristas no pueden ser responsables.
+              </span>
+            )}
           </label>
           <div>
             <label>
