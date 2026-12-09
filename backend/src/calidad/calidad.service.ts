@@ -951,40 +951,36 @@ export class CalidadService {
     dictamen,
     observaciones,
     analistaNombre,
+    analistaId,
   }: {
     idMuestra: number;
     dictamen: string;
     observaciones: string;
     analistaNombre?: string;
+    analistaId?: number;
   }) {
     try {
       let idAnalista: number | null = null;
-
-      // 1. Si enviaron un nombre de analista, buscamos o creamos
-      if (analistaNombre && analistaNombre.trim() !== '') {
-        const nombreLimpio = analistaNombre.trim();
-
-        // Buscamos si ya existe (coincidencia exacta o insensible a mayúsculas)
-        let analista = await this.prisma.personas.findFirst({
-          where: {
-            nombre: {
-              equals: nombreLimpio,
-              mode: 'insensitive',
-            },
-          },
-        });
-
-        // Si no existe, lo creamos como nuevo laboratorista
-        if (!analista) {
-          analista = await this.prisma.personas.create({
-            data: {
-              nombre: nombreLimpio,
-              tipo_persona: 'LABORATORISTA',
-            },
-          });
-        }
-
-        idAnalista = analista.id_Persona; // o analista.id
+      // Nunca crear un registro de PERSONA implícitamente al emitir un
+      // dictamen. La identidad del analista debe existir y ser inequívoca.
+      // La búsqueda por nombre se conserva para expedientes legacy.
+      if (analistaId != null || (analistaNombre && analistaNombre.trim())) {
+        const analista = analistaId != null
+          ? await this.prisma.personas.findUnique({
+              where: { id_Persona: Number(analistaId) },
+            })
+          : await this.prisma.personas.findFirst({
+              where: {
+                nombre: { equals: analistaNombre!.trim(), mode: 'insensitive' },
+                tipo_persona: { in: ['LABORATORISTA', 'EMPLEADO'], mode: 'insensitive' },
+              },
+            });
+        if (!analista || analista.estatus !== 'ACTIVO' ||
+            !['LABORATORISTA','EMPLEADO'].includes(analista.tipo_persona.toUpperCase()))
+          throw new BadRequestException(
+            'Selecciona un laboratorista activo previamente registrado. No se crean personas automáticamente desde un dictamen.',
+          );
+        idAnalista = analista.id_Persona;
       }
 
       // 2. Obtener la muestra actual para extraer la relación con su lote y la orden de producción
@@ -1321,6 +1317,7 @@ export class CalidadService {
           dictamen: payload.dictamen,
           observaciones: String(payload.observaciones ?? ''),
           analistaNombre: payload.analistaNombre,
+          analistaId: payload.analista_id == null || payload.analista_id === '' ? undefined : Number(payload.analista_id),
         });
         if (!dictamen.success || !dictamen.count)
           throw new BadRequestException(
