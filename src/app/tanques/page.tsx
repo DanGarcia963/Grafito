@@ -194,6 +194,8 @@ export default function TanquesPage() {
     [lotesPendientes, setLotesPendientes] = useState<any[]>([]);
   const [ordenesVenta, setOrdenesVenta] = useState<OrdenVentaDisponible[]>([]);
   const [asignacionesProductoOV, setAsignacionesProductoOV] = useState<any[]>([]);
+  const [auditoriaCadena, setAuditoriaCadena] = useState<any>(null);
+  const [auditoriaCargando, setAuditoriaCargando] = useState(false);
   const [contenedoresSeleccionadosOV, setContenedoresSeleccionadosOV] = useState<number[]>([]);
   const [pedidosPreparacion, setPedidosPreparacion] = useState<any[]>([]);
   const [bandejaPedidosAbierta, setBandejaPedidosAbierta] = useState(false);
@@ -616,6 +618,28 @@ export default function TanquesPage() {
                         </p>
                       )}
                     </div>
+                    {produccion && (
+                      <button className={boton} disabled={auditoriaCargando} type="button"
+                        onClick={() => void (async () => {
+                          setAuditoriaCargando(true);
+                          setError("");
+                          try {
+                            const respuesta = await pedir(
+                              `/api/produccion/ordenes/${o.id_Orden_Produc}/auditoria-cadena`,
+                              undefined, "GET",
+                            );
+                            setAuditoriaCadena((actual: any) =>
+                              actual?.op?.id === o.id_Orden_Produc ? null : respuesta.data);
+                          } catch (e) {
+                            setError(e instanceof Error ? e.message : "No se pudo revisar la trazabilidad.");
+                          } finally {
+                            setAuditoriaCargando(false);
+                          }
+                        })()}>
+                        {auditoriaCadena?.op?.id === o.id_Orden_Produc
+                          ? "Cerrar auditoría" : "Validar MP → OP → LP → PT → OV"}
+                      </button>
+                    )}
                     {produccion &&
                       o.estado_Plan !== "CANCELADA" && (
                         <button
@@ -655,6 +679,55 @@ export default function TanquesPage() {
                         </button>
                       )}
                   </div>
+                  {auditoriaCadena?.op?.id === o.id_Orden_Produc && (
+                    <section className="mt-3 space-y-3 rounded-lg border border-cyan-700 bg-cyan-950/30 p-4">
+                      <h3 className="font-semibold text-cyan-100">Auditoría de la cadena · {auditoriaCadena.op.folio}</h3>
+                      <p className="text-sm text-slate-300">
+                        {auditoriaCadena.errores} inconsistencias · {auditoriaCadena.avisos} avisos.
+                        Los LP pendientes aún pueden carecer de datos de arranque.
+                      </p>
+                      {(auditoriaCadena.alertas ?? []).length === 0 ? (
+                        <p className="text-sm text-emerald-300">Los vínculos y cantidades revisados no presentan incidencias.</p>
+                      ) : (
+                        <ul className="space-y-1 text-sm">
+                          {auditoriaCadena.alertas.map((a: any, i: number) => (
+                            <li key={i} className={a.nivel === "ERROR" ? "text-rose-300" :
+                              a.nivel === "AVISO" ? "text-amber-300" : "text-slate-300"}>
+                              {a.nivel} · {a.detalle}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      <details>
+                        <summary className="cursor-pointer">Ver detalle de MP, LP, PT y OV</summary>
+                        <div className="mt-2 space-y-3 text-xs text-slate-300">
+                          <div>
+                            <strong>Materia prima / reservas:</strong>
+                            {auditoriaCadena.materia_prima.map((mp: any) =>
+                              <p key={mp.reserva_id}>{mp.folio} · reserva #{mp.reserva_id} · {cantidad(mp.kg_reservados)} kg · origen {mp.origen}</p>)}
+                          </div>
+                          {auditoriaCadena.lotes_produccion.map((lp: any) => (
+                            <div key={lp.id} className="border-t border-slate-700 pt-2">
+                              <strong>LP {lp.folio} · {lp.estado} · Calidad {lp.calidad}</strong>
+                              {lp.origen_mp.map((mp: any, i: number) =>
+                                <p key={i}>Consumo MP {mp.folio ?? mp.lote_inventario_id}: {cantidad(mp.kg_consumidos)} kg</p>)}
+                              {lp.producto_terminado.map((pt: any) =>
+                                <p key={pt.id}>PT {pt.folio} · {pt.condicion} ·
+                                  entrada {cantidad(pt.kg_entrada)} kg ·
+                                  {pt.contenedores.length} envases ·
+                                  {cantidad(pt.kg_contenedores_iniciales)} kg en envases</p>)}
+                            </div>
+                          ))}
+                          <div className="border-t border-slate-700 pt-2">
+                            <strong>Asignaciones comerciales:</strong>
+                            {auditoriaCadena.ordenes_venta.map((ov: any) =>
+                              <p key={ov.id}>OV {ov.folio} · {cantidad(ov.kg_asignados)} kg asignados ·
+                                {cantidad(ov.kg_contenedores)} kg en contenedores reservados</p>)}
+                          </div>
+                        </div>
+                      </details>
+                    </section>
+                  )}
                   <details className="mt-3">
                     <summary>Materiales reservados</summary>
                     {o.reservas_material.map((r: any) => (
@@ -1403,8 +1476,8 @@ export default function TanquesPage() {
                       Cliente propietario (solo si es material de cliente)
                       <select name="propietario_id" className={input} defaultValue="">
                         <option value="">Sin propietario / propio</option>
-                        {cat.personas?.map((p: any) => (
-                          <option key={p.id_Persona} value={p.id_Persona}>{p.nombre}</option>
+                        {cat.clientes?.map((p: any) => (
+                          <option key={p.id_Persona} value={p.id_Persona}>{p.nombre} · {p.tipo_persona}</option>
                         ))}
                       </select>
                     </label>
@@ -1469,9 +1542,9 @@ export default function TanquesPage() {
                       Remitente / cliente propietario
                       <select required name="remitente_id" className={input}>
                         <option value="">Selecciona</option>
-                        {cat.personas?.map((p: any) => (
+                        {cat.remitentes?.map((p: any) => (
                           <option key={p.id_Persona} value={p.id_Persona}>
-                            {p.nombre}
+                            {p.nombre} · {p.tipo_persona}
                           </option>
                         ))}
                       </select>
