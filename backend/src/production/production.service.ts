@@ -1895,16 +1895,28 @@ export class ProductionService {
     return { success: true, data };
   }
   async ubicacion(b: any) {
-    return {
-      success: true,
-      data: await this.prisma.inventario_ubicaciones.create({
-        data: {
-          codigo: texto(b.codigo, 50),
-          nombre: texto(b.nombre, 150),
-          tipo: 'ALMACEN',
+    const codigo = texto(b.codigo, 50).toUpperCase();
+    const nombre = texto(b.nombre, 150);
+    const data = await this.prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${'ubicacion:' + codigo}))::text`;
+      const previa = await tx.inventario_ubicaciones.findFirst({
+        where: {
+          OR: [
+            { codigo: { equals: codigo, mode: 'insensitive' } },
+            { nombre: { equals: nombre, mode: 'insensitive' } },
+          ],
         },
-      }),
-    };
+        select: { id: true, codigo: true, nombre: true },
+      });
+      if (previa)
+        throw new ConflictException(
+          `Ya existe la ubicación ${previa.codigo} — ${previa.nombre} (ID ${previa.id}). Selecciónala en el catálogo antes de crear otra.`,
+        );
+      return tx.inventario_ubicaciones.create({
+        data: { codigo, nombre, tipo: 'ALMACEN' },
+      });
+    });
+    return { success: true, data };
   }
   async recibirMaterial(b: any, u: Usuario) {
     const folio = texto(b.folio, 80),
