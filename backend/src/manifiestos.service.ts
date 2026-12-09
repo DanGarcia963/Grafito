@@ -474,7 +474,7 @@ export class ManifiestosService {
 
       const esperado = pesoEsperado(
         pesoPedidoIngresado,
-        orden ? { cantidad: orden.cantidad, unidad: orden.unidad } : null,
+        orden ? { cantidad: orden.cantidad, unidad: orden.unidad, tipo_venta: orden.tipo_venta } : null,
       );
       if (esperado && !pesoEnRango(esperado, pesoLlegada))
         throw new BadRequestException('El peso de llegada difiere más de 500 kg del peso del pedido. Usa el flujo de pesaje para revisarlo.');
