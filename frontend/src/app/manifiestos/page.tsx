@@ -32,7 +32,7 @@ type Manifest = {
 type Catalogs = { operadores: Person[]; clientes: Client[]; ordenes: Omit<Order, 'estado' | 'tipo_venta' | 'materiales_recibidos'>[] };
 type ManifestModal = { tipo: 'crear' | 'completo' | 'asignar' | 'pesaje' | 'verificar' | 'corregir' | 'resguardo'; manifest?: Manifest };
 type Trace = {
-  valida: boolean; directa: boolean; por_consumo: boolean;
+  valida: boolean; ambigua: boolean; directa: boolean; por_consumo: boolean;
   recepciones: { id: number; folio: string; lotes_mp_ids: number[]; kg_entrada: string }[];
   pruebas: { via: string; materia_prima_id: number; materia_prima_folio: string;
     orden_produccion_id: number | null; lote_produccion_id: number | null;
@@ -132,6 +132,11 @@ function ChecklistInputs({ manifest, trazabilidad, consultando, errorTraza }: {
         <strong className="text-cyan-200">Procedencia de materia prima · OV {manifest.orden_venta_id}</strong>
         {consultando ? <p>Comprobando la recepción y los consumos reales…</p>
           : errorTraza ? <p className="text-rose-300">{errorTraza}</p>
+          : trazabilidad?.ambigua ? <p className="mt-1 text-amber-300">
+            Se identificaron varias recepciones relacionadas con la OV. No se puede
+            acreditar este manifiesto sin especificar cuál corresponde al viaje.
+            Revisa con Almacén los folios {trazabilidad.recepciones.map(r => r.folio).join(', ')}.
+          </p>
           : trazabilidad?.valida ? <>
             <p className="mt-1 text-emerald-300">
               Trazabilidad encontrada por {trazabilidad.directa ? 'vínculo directo del lote' : 'consumo de producción y contenedores PT asignados'}.
