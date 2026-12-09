@@ -211,22 +211,24 @@ export async function crearOrdenProduccion(
   const anterior = await tx.ordenes_produccion.findUnique({
     where: { no_Orden_Produc: folio },
   });
-  if (anterior) {
-    const asignaciones = await tx.crm_ordenes_venta_produccion.findMany({
-      where: { orden_produccion_id: anterior.id_Orden_Produc },
-      select: { orden_venta_id: true },
-    });
-    const yaVinculada = ventaId
-      ? asignaciones.some((a) => a.orden_venta_id === ventaId)
-      : asignaciones.length === 0;
-    if (!yaVinculada || anterior.creado_por !== u.usuario)
-      throw new ConflictException('Folio ocupado');
-    return anterior;
-  }
+  if (anterior)
+    throw new ConflictException(
+      `Ya existe la OP ${anterior.no_Orden_Produc} (ID ${anterior.id_Orden_Produc}). Consulta y vincula esa OP, o utiliza un folio distinto; no se creó ninguna orden nueva.`,
+    );
   const producto = await tx.productos_materiales.findUnique({
     where: { id_Produc_Mater: ov?.producto_id ?? idValido(b.producto_id) },
   });
   if (!producto) throw new BadRequestException('Producto inválido');
+  const responsableId = idValido(b.responsable_id);
+  const responsable = await tx.personas.findUnique({
+    where: { id_Persona: responsableId },
+    select: { id_Persona: true, nombre: true, tipo_persona: true, estatus: true },
+  });
+  if (!responsable || responsable.estatus !== 'ACTIVO' ||
+      ['CLIENTE','PROSPECTO','PROVEEDOR','LABORATORISTA'].includes(responsable.tipo_persona.toUpperCase()))
+    throw new BadRequestException(
+      'Selecciona a una persona activa del personal de Producción, no a un cliente, proveedor o laboratorista.',
+    );
   const cantidad = decimalCrm(b.cantidad, 4);
   if (
     !Array.isArray(b.materiales) ||
@@ -310,7 +312,7 @@ export async function crearOrdenProduccion(
       unidad: ov?.unidad ?? producto.UM,
       tipo_Operacion: texto(b.tipo_Operacion, 100),
       linea_Produccion: texto(b.linea_Produccion, 50),
-      responsable_id: idValido(b.responsable_id),
+      responsable_id: responsableId,
       creado_por: u.usuario,
       ...(ov
         ? {
