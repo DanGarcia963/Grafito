@@ -83,3 +83,16 @@ test('OV de venta nueva no exige recepción de MP en el checklist',()=>{
   assert.equal(faltantes.some(x=>x.includes('Recepción de materia prima')),false);
   assert.equal(faltantes.some(x=>x.includes('Número de compra')),true);
 });
+
+test('no certifica automáticamente un manifiesto con dos recepciones posibles de la misma OV',async()=>{
+  const tx=db({directo:true,envases:false});
+  tx.lotes_inventario.findMany=async args =>
+    ('orden_venta_id' in args.where)
+      ? [mp,{id:378,folio:'MP-OTRA-RECEPCION',recepcion_id:141,
+          recepcion:{id:141,no_lote:'RECEPCION-141'}}]
+      : [];
+  const traza=await rastrearRecepcionOV(tx,order);
+  assert.equal(traza.valida,false);
+  assert.equal(traza.ambigua,true);
+  assert.deepEqual(traza.recepciones.map(x=>x.id).sort((a,b)=>a-b),[140,141]);
+});
