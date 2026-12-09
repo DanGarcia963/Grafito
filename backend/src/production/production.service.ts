@@ -2171,7 +2171,15 @@ export class ProductionService {
       await tx.$queryRaw`SELECT "id_Orden_Produc" FROM ordenes_produccion WHERE "id_Orden_Produc"=${id} FOR UPDATE`;
       const op = await tx.ordenes_produccion.findUnique({
         where: { id_Orden_Produc: id },
-        include: { lotes_produccion: true, reservas_material: true },
+        include: {
+          lotes_produccion: {
+            include: {
+              inventario_obtenido: { include: { movimientos: true } },
+              movimientos: { select: { tipo: true, reserva_id: true, lote_inventario_id: true } },
+            },
+          },
+          reservas_material: true,
+        },
       });
       if (!op) throw new NotFoundException('Orden no encontrada');
       if (op.estado_Plan === estado) return op;
@@ -2187,6 +2195,34 @@ export class ProductionService {
         );
       if (estado === 'FINALIZADA' && !op.fecha_Inicio_Produccion)
         throw new BadRequestException('La orden aún no inició');
+      if (estado === 'FINALIZADA' &&
+          op.linea_Produccion?.trim().toUpperCase() === 'GRAFITO') {
+        if (!op.lotes_produccion.length)
+          throw new ConflictException('No puedes finalizar una OP sin LP relacionados. Inicia al menos un lote.');
+        const reservasOP = new Set(op.reservas_material.map(r => r.id));
+        for (const lp of op.lotes_produccion) {
+          if (lp.orden_Produccion_id !== op.id_Orden_Produc ||
+              lp.estado !== 'FINALIZADO' || !lp.fecha_inicio || !lp.fecha_fin ||
+              lp.cantidad_Cargada == null || lp.cantidad_Cargada.lte(0))
+            throw new ConflictException(
+              `El LP ${lp.no_Lote} está incompleto: revisa OP, fechas, carga y estado FINALIZADO.`);
+          const consumos = lp.movimientos.filter(m =>
+            m.tipo === 'SALIDA_CONSUMO' && m.reserva_id != null &&
+            reservasOP.has(m.reserva_id));
+          if (!consumos.length)
+            throw new ConflictException(
+              `El LP ${lp.no_Lote} no tiene movimientos de consumo vinculados a reservas de esta OP.`);
+          if (lp.inventario_obtenido.length !== 1)
+            throw new ConflictException(
+              `El LP ${lp.no_Lote} debe tener exactamente una salida de inventario (PT o F.E.); encontradas: ${lp.inventario_obtenido.length}.`);
+          const pt = lp.inventario_obtenido[0];
+          if (pt.origen !== 'PRODUCCION' || pt.lote_produccion_id !== lp.id_Lote_Produccion ||
+              !pt.movimientos.some(m => m.tipo === 'ENTRADA_PRODUCCION' &&
+                m.lote_produccion_id === lp.id_Lote_Produccion && m.cantidad.gt(0)))
+            throw new ConflictException(
+              `El PT ${pt.folio} no tiene un movimiento de entrada vinculado a su LP ${lp.no_Lote}.`);
+        }
+      }
       const motivo = texto(b.motivo, 4000);
       await bloquearMaterial(
         tx,
