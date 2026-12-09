@@ -495,6 +495,10 @@ export class CrmService {
           });
       if (body.persona_id && !p)
         throw new NotFoundException('Persona no encontrada');
+      if (!body.persona_id && p)
+        throw new ConflictException(
+          `Ya existe una persona con el nombre "${p.nombre}" (ID ${p.id_Persona}). Selecciona y actualiza esa cuenta en CRM; no se creó un registro duplicado.`,
+        );
       if (!p)
         p = await tx.personas.create({
           data: { nombre, tipo_persona: 'PROSPECTO' },
