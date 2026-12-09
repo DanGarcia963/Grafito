@@ -31,6 +31,15 @@ type Manifest = {
 };
 type Catalogs = { operadores: Person[]; clientes: Client[]; ordenes: Omit<Order, 'estado' | 'tipo_venta' | 'materiales_recibidos'>[] };
 type ManifestModal = { tipo: 'crear' | 'completo' | 'asignar' | 'pesaje' | 'verificar' | 'corregir' | 'resguardo'; manifest?: Manifest };
+type Trace = {
+  valida: boolean; directa: boolean; por_consumo: boolean;
+  recepciones: { id: number; folio: string; lotes_mp_ids: number[]; kg_entrada: string }[];
+  pruebas: { via: string; materia_prima_id: number; materia_prima_folio: string;
+    orden_produccion_id: number | null; lote_produccion_id: number | null;
+    producto_terminado_id: number | null; contenedores_pt_ids: number[] }[];
+  diferencia_almacen_menos_manifiesto_kg: string | null;
+  aviso_pesaje: string | null;
+};
 
 const stages: { id: Stage; label: string; area: string; hint: string }[] = [
   { id: 'PEDIDO', label: 'Pedido', area: 'Logística', hint: 'Asigna número de manifiesto y operador.' },
@@ -63,7 +72,7 @@ const checkItems: { key: string; label: string }[] = [
   { key: 'destinoAutorizacion', label: 'Autorización SEMARNAT del destino final' },
   { key: 'destinoRazonSocial', label: 'Razón social del destino final' },
   { key: 'lineaProduccion', label: 'Línea de producción' },
-  { key: 'certificadoTrazable', label: 'Certificado trazable con inventario de la OV' },
+  { key: 'certificadoTrazable', label: 'Recepción de materia prima trazable a la OV' },
   { key: 'numeroCompra', label: 'Número de compra de Ventas' },
   { key: 'registroBitacora', label: 'Registro en bitácora de residuos' },
 ];
@@ -107,19 +116,58 @@ function MetadataInputs({ manifest, operators, withAssignment = false, allowGknE
   </>;
 }
 
-function ChecklistInputs({ manifest }: { manifest: Manifest }) {
+function ChecklistInputs({ manifest, trazabilidad, consultando, errorTraza }: {
+  manifest: Manifest; trazabilidad: Trace | null; consultando: boolean; errorTraza: string;
+}) {
   const prior = manifest.checklist ?? {};
   const applicable = checkItems.filter(item => {
     if (manifest.es_gkn && item.key.startsWith('transportista')) return false;
     if (!manifest.orden_venta_id && ['certificadoTrazable', 'numeroCompra'].includes(item.key)) return false;
+    if (item.key === 'certificadoTrazable' && manifest.orden_venta?.tipo_venta !== 'SERVICIO_REGENERACION') return false;
     return true;
   });
   return <div className="space-y-2">
+    {manifest.orden_venta?.tipo_venta === 'SERVICIO_REGENERACION' && (
+      <section className="rounded-lg border border-cyan-900 bg-slate-950 p-3 text-xs text-slate-300">
+        <strong className="text-cyan-200">Procedencia de materia prima · OV {manifest.orden_venta_id}</strong>
+        {consultando ? <p>Comprobando la recepción y los consumos reales…</p>
+          : errorTraza ? <p className="text-rose-300">{errorTraza}</p>
+          : trazabilidad?.valida ? <>
+            <p className="mt-1 text-emerald-300">
+              Trazabilidad encontrada por {trazabilidad.directa ? 'vínculo directo del lote' : 'consumo de producción y contenedores PT asignados'}.
+              No es necesario registrar otra recepción.
+            </p>
+            {trazabilidad.recepciones.map(r => (
+              <p key={r.id} className="mt-1">
+                Recepción #{r.id} · {r.folio} · entrada {r.kg_entrada} kg · MP {r.lotes_mp_ids.join(', ')}
+              </p>
+            ))}
+            {trazabilidad.pruebas.filter(p=>p.via === 'CONSUMO_PRODUCCION').map((p,i) => (
+              <p key={i} className="mt-1">
+                MP {p.materia_prima_id} → OP {p.orden_produccion_id} → LP {p.lote_produccion_id}
+                → PT {p.producto_terminado_id} → envases {p.contenedores_pt_ids.join(', ')}
+              </p>
+            ))}
+            {trazabilidad.aviso_pesaje && <p className="mt-2 rounded border border-amber-800 p-2 text-amber-200">
+              {trazabilidad.aviso_pesaje}
+              {' '}Diferencia Almacén − manifiesto: {trazabilidad.diferencia_almacen_menos_manifiesto_kg} kg.
+              Verifica los documentos de pesaje antes de aprobar la información.
+            </p>}
+          </> : <p className="mt-1 text-amber-300">
+            No hay procedencia comprobable. Vincula la recepción existente si corresponde
+            o verifica la cadena de reserva, consumo y PT; no registres otra entrada.
+          </p>}
+      </section>
+    )}
     {applicable.map(item => <label key={item.key} className="flex items-start gap-2 rounded-lg border border-slate-700 bg-slate-950/70 p-2.5 text-xs text-slate-200">
       <input type="checkbox" name={item.key} defaultChecked={prior[item.key] === true} className="mt-0.5 accent-cyan-500" />
       <span>{item.label}</span>
     </label>)}
-    {manifest.orden_venta && <p className="rounded-lg bg-slate-950 p-2 text-xs text-slate-400">El backend confirma además que la OV esté relacionada con una entrada de inventario.</p>}
+    {manifest.orden_venta && <p className="rounded-lg bg-slate-950 p-2 text-xs text-slate-400">
+      SHyMA verifica la recepción mediante el vínculo directo del lote o los movimientos
+      físicos de consumo hacia el PT reservado a la OV. El certificado de salida se valida
+      por separado en Calidad y Logística.
+    </p>}
     {manifest.peso_llegada && <p className="rounded-lg bg-slate-950 p-2 text-xs text-slate-400">Peso de llegada: {manifest.peso_llegada} kg · comparación de ±500 kg validada durante el pesaje.</p>}
   </div>;
 }
@@ -136,6 +184,9 @@ export default function ManifiestosPage() {
   const [busy, setBusy] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [modal, setModal] = useState<ManifestModal | null>(null);
+  const [trazabilidad, setTrazabilidad] = useState<Trace | null>(null);
+  const [consultandoTraza, setConsultandoTraza] = useState(false);
+  const [errorTraza, setErrorTraza] = useState('');
 
   const load = useCallback(async () => {
     const [m, c] = await Promise.all([
@@ -161,6 +212,19 @@ export default function ManifiestosPage() {
     socket?.on('MANIFIESTO_ACTUALIZADO', refresh);
     return () => { socket?.off('MANIFIESTO_ACTUALIZADO', refresh); };
   }, [socket, load]);
+
+  useEffect(() => {
+    if (modal?.tipo !== 'verificar' || !modal.manifest?.orden_venta_id) return;
+    let cancelado = false;
+    setTrazabilidad(null);
+    setErrorTraza('');
+    setConsultandoTraza(true);
+    void pedir(`/api/manifiestos/${modal.manifest.id}/trazabilidad`, undefined, 'GET')
+      .then((r) => { if (!cancelado) setTrazabilidad(r.data ?? null); })
+      .catch((e) => { if (!cancelado) setErrorTraza(e instanceof Error ? e.message : 'No se pudo comprobar la recepción.'); })
+      .finally(() => { if (!cancelado) setConsultandoTraza(false); });
+    return () => { cancelado = true; };
+  }, [modal?.tipo, modal?.manifest?.id, modal?.manifest?.orden_venta_id]);
 
   const filtered = useMemo(() => manifests.filter(m => {
     if (!search.trim()) return true;
@@ -291,11 +355,12 @@ export default function ManifiestosPage() {
               <dl className="mt-3 space-y-1.5 text-xs">
                 <div className="flex justify-between gap-2"><dt className="text-slate-500">Generador</dt><dd className="text-right text-slate-300">{m.razon_social_generadora ?? m.orden_venta?.cliente.nombre ?? '—'}</dd></div>
                 <div className="flex justify-between gap-2"><dt className="text-slate-500">Residuo</dt><dd className="text-right text-slate-300">{m.nombre_residuo ?? '—'}</dd></div>
-                <div className="flex justify-between gap-2"><dt className="text-slate-500">Peso pedido</dt><dd className="text-right text-slate-300">{m.peso_pedido ?? m.orden_venta?.cantidad ?? '—'} {m.peso_pedido || m.orden_venta?.unidad === 'Kilogramos' ? 'kg' : m.orden_venta?.unidad ?? ''}</dd></div>
+                <div className="flex justify-between gap-2"><dt className="text-slate-500">{m.orden_venta?.tipo_venta === 'SERVICIO_REGENERACION' ? 'Peso previsto MP' : 'Peso pedido'}</dt><dd className="text-right text-slate-300">{m.orden_venta?.tipo_venta === 'SERVICIO_REGENERACION' ? (m.peso_pedido && Number(m.peso_pedido) !== Number(m.orden_venta.cantidad) ? `${m.peso_pedido} kg` : 'Sin previsión separada') : `${m.peso_pedido ?? m.orden_venta?.cantidad ?? '—'} ${m.peso_pedido || m.orden_venta?.unidad === 'Kilogramos' ? 'kg' : m.orden_venta?.unidad ?? ''}`}</dd></div>
+                {m.orden_venta?.tipo_venta === 'SERVICIO_REGENERACION' && <div className="flex justify-between gap-2"><dt className="text-slate-500">PT solicitado en OV</dt><dd className="text-right text-slate-300">{m.orden_venta.cantidad} {m.orden_venta.unidad}</dd></div>}
                 <div className="flex justify-between gap-2"><dt className="text-slate-500">Peso llegada</dt><dd className="text-right text-slate-300">{m.peso_llegada ? `${m.peso_llegada} kg` : '—'}</dd></div>
                 <div className="flex justify-between gap-2"><dt className="text-slate-500">Operador</dt><dd className="text-right text-slate-300">{m.operador?.nombre ?? '—'}</dd></div>
               </dl>
-              {(m.orden_venta || m.cliente) && <p className="mt-3 rounded-lg border border-slate-800 bg-slate-900 p-2 text-[11px] text-slate-400">{m.orden_venta?.cliente.nombre ?? m.cliente?.nombre}{area === 'seguridad' && ((m.cliente?.crm_perfil_comercial?.correo ?? m.orden_venta?.cliente.crm_perfil_comercial?.correo) ? ` · ${m.cliente?.crm_perfil_comercial?.correo ?? m.orden_venta?.cliente.crm_perfil_comercial?.correo}` : ' · sin correo registrado')}{m.orden_venta && <> · Compra {m.numero_compra ?? m.orden_venta.orden_cliente} · Inventario {m.orden_venta.materiales_recibidos?.length ? 'vinculado' : 'pendiente'}</>}</p>}
+              {(m.orden_venta || m.cliente) && <p className="mt-3 rounded-lg border border-slate-800 bg-slate-900 p-2 text-[11px] text-slate-400">{m.orden_venta?.cliente.nombre ?? m.cliente?.nombre}{area === 'seguridad' && ((m.cliente?.crm_perfil_comercial?.correo ?? m.orden_venta?.cliente.crm_perfil_comercial?.correo) ? ` · ${m.cliente?.crm_perfil_comercial?.correo ?? m.orden_venta?.cliente.crm_perfil_comercial?.correo}` : ' · sin correo registrado')}{m.orden_venta && <> · Compra {m.numero_compra ?? m.orden_venta.orden_cliente} · Recepción {m.orden_venta.materiales_recibidos?.length ? 'con vínculo directo' : 'revisar trazabilidad física en SHyMA'}</>}</p>}
               {m.motivo_correccion && <p className="mt-3 whitespace-pre-line rounded-lg border border-amber-900/70 bg-amber-950/40 p-2 text-[11px] text-amber-200">Observaciones SHyMA: {m.motivo_correccion}</p>}
               {m.documento_llegada_nombre && <button onClick={() => void download(m.id, 'llegada', m.documento_llegada_nombre!)} className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-slate-700 px-2 py-1.5 text-[11px] text-slate-300 hover:bg-slate-800"><ArrowDownToLine size={13} /> Documento de llegada</button>}
               {m.documento_manifiesto_nombre && <button onClick={() => void download(m.id, 'manifiesto', m.documento_manifiesto_nombre!)} className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-slate-700 px-2 py-1.5 text-[11px] text-slate-300 hover:bg-slate-800"><FileText size={13} /> PDF de manifiesto</button>}
@@ -338,7 +403,7 @@ export default function ManifiestosPage() {
         <label className="sm:col-span-2">Cliente registrado (para poder enviarle el manifiesto)<select name="cliente_id" className="field"><option value="">Selecciona cliente si no hay OV</option>{catalogs.clientes.map(p => <option key={p.id_Persona} value={p.id_Persona}>{p.nombre}{p.crm_perfil_comercial?.correo ? ` · ${p.crm_perfil_comercial.correo}` : ' · sin correo'}</option>)}</select></label>
         <label>Razón social generadora<input name="razon_social_generadora" required maxLength={200} className="field" /></label>
         <label>Nombre del residuo<input name="nombre_residuo" required maxLength={200} className="field" /></label>
-        <label>Peso pedido (kg, opcional)<input name="peso_pedido" type="number" min="0.0001" step="0.0001" className="field" /></label>
+        <label>Peso previsto del material a recibir (kg, opcional)<input name="peso_pedido" type="number" min="0.0001" step="0.0001" className="field" /></label>
         <label className="flex items-center gap-2 self-end rounded-lg border border-slate-700 bg-slate-950 p-3 text-xs"><input type="checkbox" name="es_gkn" /> Es GKN (obligatorio si no hay OV)</label>
         <p className="text-xs text-slate-400 sm:col-span-2">Al elegir una OV se conserva el manifiesto generado al confirmar esa venta. Sin OV, completa el cliente y marca GKN para registrar una recepción independiente.</p>
         <button disabled={busy === 0} className="rounded-lg bg-cyan-700 px-4 py-2 font-semibold hover:bg-cyan-600 disabled:opacity-50 sm:col-span-2">Crear solicitud para Recolección</button>
@@ -348,7 +413,7 @@ export default function ManifiestosPage() {
           <label className="sm:col-span-2">Orden de venta (opcional)<select name="orden_venta_id" className="field"><option value="">Sin OV · GKN independiente</option>{catalogs.ordenes.map(o => <option key={o.id} value={o.id}>{o.folio} · {o.cliente.nombre} · {o.cantidad} {o.unidad}</option>)}</select></label>
           <label className="sm:col-span-2">Cliente registrado<select name="cliente_id" className="field"><option value="">Se toma del cliente de la OV o selecciona uno</option>{catalogs.clientes.map(p => <option key={p.id_Persona} value={p.id_Persona}>{p.nombre}{p.crm_perfil_comercial?.correo ? ` · ${p.crm_perfil_comercial.correo}` : ' · sin correo'}</option>)}</select></label>
           <MetadataInputs operators={catalogs.operadores} withAssignment allowGknEdit complete />
-          <label>Peso pedido (kg, opcional)<input name="peso_pedido" type="number" min="0.0001" step="0.0001" className="field" /></label>
+          <label>Peso previsto del material a recibir (kg, opcional)<input name="peso_pedido" type="number" min="0.0001" step="0.0001" className="field" /></label>
           <label>Peso de llegada (kg)<input required name="peso_llegada" type="number" min="0.0001" step="0.0001" className="field" /></label>
           <label>PDF del manifiesto (opcional)<input name="documento_manifiesto" type="file" accept="application/pdf,.pdf" className="field" /></label>
           <label>PDF de llegada a almacén (opcional)<input name="documento_llegada" type="file" accept="application/pdf,.pdf" className="field" /></label>
@@ -366,7 +431,8 @@ export default function ManifiestosPage() {
         <button disabled={busy === modal.manifest.id} className="w-full rounded-lg bg-amber-700 px-3 py-2 text-sm font-semibold hover:bg-amber-600 disabled:opacity-50">Guardar pesaje</button>
       </form>}
       {modal.tipo === 'verificar' && modal.manifest && <form onSubmit={submitForm(modal.manifest.id, `/api/manifiestos/${modal.manifest.id}/verificar`, f => ({ checklist: Object.fromEntries([...f.entries()].map(([k, v]) => [k, v === 'on'])) }))} className="space-y-3">
-        <ChecklistInputs manifest={modal.manifest} />
+        <ChecklistInputs manifest={modal.manifest} trazabilidad={trazabilidad}
+          consultando={consultandoTraza} errorTraza={errorTraza} />
         <button disabled={busy === modal.manifest.id} className="flex w-full items-center justify-center gap-2 rounded-lg bg-cyan-700 px-3 py-2 text-sm font-semibold hover:bg-cyan-600 disabled:opacity-50"><ClipboardCheck size={14} /> Validar y enviar</button>
       </form>}
       {modal.tipo === 'corregir' && modal.manifest && <form onSubmit={submitForm(modal.manifest.id, `/api/manifiestos/${modal.manifest.id}/corregir`, f => Object.fromEntries([...f.entries()]))} className="space-y-4">
