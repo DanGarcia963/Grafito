@@ -44,7 +44,7 @@ export class InvestigacionService {
  async referencias(q:string){
   const whereNombre={contains:String(q||'').slice(0,100),mode:'insensitive' as const};
   return {success:true,productos:await this.prisma.productos_materiales.findMany({where:{nombre_Producto:whereNombre},select:{id_Produc_Mater:true,nombre_Producto:true,UM:true},take:50}),
-   clientes:await this.prisma.personas.findMany({where:{tipo_persona:{in:['CLIENTE','PROSPECTO'],mode:'insensitive'},nombre:whereNombre},select:{id_Persona:true,nombre:true},take:50})};
+   clientes:await this.prisma.personas.findMany({where:{estatus:'ACTIVO',tipo_persona:{in:['CLIENTE','PROSPECTO'],mode:'insensitive'},nombre:whereNombre},select:{id_Persona:true,nombre:true},take:50})};
  }
  async crearProducto(body:any,u:Usuario){
   const nombre=texto(body?.nombre,150);
@@ -95,7 +95,7 @@ export class InvestigacionService {
   const result=await this.prisma.$transaction(async tx=>{
    const oportunidad=await bloquearOportunidad(tx,idValido(body.oportunidad_id),u);abierta(oportunidad);
    if(oportunidad.persona_id!==cliente)throw new BadRequestException('La muestra debe pertenecer a la cuenta de la oportunidad');
-   const [prod,cli,vend,v]=await Promise.all([tx.productos_materiales.findUnique({where:{id_Produc_Mater:producto}}),tx.personas.findFirst({where:{id_Persona:cliente,tipo_persona:{in:['CLIENTE','PROSPECTO'],mode:'insensitive'}}}),tx.personas.findUnique({where:{id_Persona:u.personaId}}),tx.id_viabilidades.findFirst({where:{id:viabilidad,activo:true}})]);
+   const [prod,cli,vend,v]=await Promise.all([tx.productos_materiales.findUnique({where:{id_Produc_Mater:producto}}),tx.personas.findFirst({where:{id_Persona:cliente,estatus:'ACTIVO',tipo_persona:{in:['CLIENTE','PROSPECTO'],mode:'insensitive'}}}),tx.personas.findUnique({where:{id_Persona:u.personaId}}),tx.id_viabilidades.findFirst({where:{id:viabilidad,activo:true}})]);
    if (!prod) throw new BadRequestException(`Producto no encontrado para id: ${producto}`);
 if (!cli) throw new BadRequestException(`Prospecto o cliente no encontrado para id: ${cliente}`);
 if (!vend) throw new BadRequestException(`Vendedor (personaId: ${u.personaId}) no encontrado`);
