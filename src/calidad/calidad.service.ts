@@ -951,40 +951,45 @@ export class CalidadService {
     dictamen,
     observaciones,
     analistaNombre,
+    analistaId,
   }: {
     idMuestra: number;
     dictamen: string;
     observaciones: string;
     analistaNombre?: string;
+    analistaId?: number;
   }) {
     try {
       let idAnalista: number | null = null;
-
-      // 1. Si enviaron un nombre de analista, buscamos o creamos
-      if (analistaNombre && analistaNombre.trim() !== '') {
-        const nombreLimpio = analistaNombre.trim();
-
-        // Buscamos si ya existe (coincidencia exacta o insensible a mayúsculas)
-        let analista = await this.prisma.personas.findFirst({
-          where: {
-            nombre: {
-              equals: nombreLimpio,
-              mode: 'insensitive',
-            },
-          },
-        });
-
-        // Si no existe, lo creamos como nuevo laboratorista
-        if (!analista) {
-          analista = await this.prisma.personas.create({
-            data: {
-              nombre: nombreLimpio,
-              tipo_persona: 'LABORATORISTA',
-            },
+      // Nunca crear un registro de PERSONA implícitamente al emitir un
+      // dictamen. La identidad del analista debe existir y ser inequívoca.
+      // La búsqueda por nombre se conserva para expedientes legacy.
+      if (analistaId != null || (analistaNombre && analistaNombre.trim())) {
+        const analista = analistaId != null
+          ? await this.prisma.personas.findUnique({
+              where: { id_Persona: Number(analistaId) },
+            })
+          : await this.prisma.personas.findFirst({
+              where: {
+                nombre: { equals: analistaNombre!.trim(), mode: 'insensitive' },
+                tipo_persona: { in: ['LABORATORISTA', 'EMPLEADO'], mode: 'insensitive' },
+              },
+            });
+        if (!analista || analista.estatus !== 'ACTIVO' ||
+            !['LABORATORISTA','EMPLEADO'].includes(analista.tipo_persona.toUpperCase()))
+          throw new BadRequestException(
+            'Selecciona un laboratorista activo previamente registrado. No se crean personas automáticamente desde un dictamen.',
+          );
+        if (analistaId != null && analista.tipo_persona.toUpperCase() !== 'LABORATORISTA') {
+          const historial = await this.prisma.muestras.count({
+            where: { area_Muestra: 'CALIDAD', analista_id: analista.id_Persona },
           });
+          if (!historial)
+            throw new BadRequestException(
+              'La persona no está registrada como laboratorista ni figura en dictámenes históricos. Corrige su categoría antes de seleccionarla.',
+            );
         }
-
-        idAnalista = analista.id_Persona; // o analista.id
+        idAnalista = analista.id_Persona;
       }
 
       // 2. Obtener la muestra actual para extraer la relación con su lote y la orden de producción
@@ -1321,6 +1326,7 @@ export class CalidadService {
           dictamen: payload.dictamen,
           observaciones: String(payload.observaciones ?? ''),
           analistaNombre: payload.analistaNombre,
+          analistaId: payload.analista_id == null || payload.analista_id === '' ? undefined : Number(payload.analista_id),
         });
         if (!dictamen.success || !dictamen.count)
           throw new BadRequestException(
@@ -1416,20 +1422,50 @@ export class CalidadService {
     return { success: true, data: result };
   }
 
+  async registrarAnalista(nombreEntrada: unknown, actor: string) {
+    const nombre = String(nombreEntrada ?? '').trim().replace(/\s+/g, ' ');
+    if (nombre.length < 3 || nombre.length > 150)
+      throw new BadRequestException('Captura el nombre completo del laboratorista (3 a 150 caracteres).');
+    const persona = await this.prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${'persona-lab:' + nombre.toLowerCase()}))::text`;
+      const anterior = await tx.personas.findFirst({
+        where: { nombre: { equals: nombre, mode: 'insensitive' } },
+        select: { id_Persona: true, nombre: true, tipo_persona: true },
+      });
+      if (anterior)
+        throw new ConflictException(
+          `Ya existe la persona "${anterior.nombre}" (ID ${anterior.id_Persona}, categoría ${anterior.tipo_persona}). Selecciónala o solicita corregir su categoría; no se duplicó.`,
+        );
+      return tx.personas.create({
+        data: { nombre, tipo_persona: 'LABORATORISTA' },
+        select: { id_Persona: true, nombre: true },
+      });
+    });
+    this.eventos.notificar('MUESTRA_ACTUALIZADA', { catalogo: 'LABORATORISTAS', actor });
+    return { success: true, data: persona };
+  }
+
   async buscarAnalistas(query: string) {
     try {
+      const historicos = await this.prisma.muestras.findMany({
+        where: { area_Muestra: 'CALIDAD', analista_id: { not: null } },
+        select: { analista_id: true },
+        distinct: ['analista_id'],
+      });
+      const idsHistoricos = historicos.flatMap(m =>
+        m.analista_id == null ? [] : [m.analista_id]);
       const analistas = await this.prisma.personas.findMany({
         where: {
-          nombre: {
-            contains: query,
-            mode: 'insensitive',
-          },
+          estatus: 'ACTIVO',
+          nombre: { contains: String(query ?? '').trim().slice(0,100), mode: 'insensitive' },
+          OR: [
+            { tipo_persona: { equals: 'LABORATORISTA', mode: 'insensitive' } },
+            ...(idsHistoricos.length ? [{ id_Persona: { in: idsHistoricos } }] : []),
+          ],
         },
-        take: 5, // Limitar resultados
-        select: {
-          id_Persona: true,
-          nombre: true,
-        },
+        take: 20,
+        orderBy: { nombre: 'asc' },
+        select: { id_Persona: true, nombre: true },
       });
 
       return {
