@@ -577,11 +577,10 @@ export class ManifiestosService {
       const orden = current.orden_venta_id
         ? await tx.crm_ordenes_venta.findUnique({
             where: { id: current.orden_venta_id },
-            select: { cantidad: true, unidad: true },
+            select: { cantidad: true, unidad: true, tipo_venta: true },
           })
         : null;
-      const origen = orden ? await rastrearRecepcionOV(tx, orden) : null;
-      const requiereRecepcion = orden?.tipo_venta === 'SERVICIO_REGENERACION';
+      // En regeneración la cantidad de la OV es PT, no materia prima de llegada.
       const esperado = pesoEsperado(current.peso_pedido, orden);
       const enRango = esperado ? pesoEnRango(esperado, peso) : true;
       const updated = await tx.manifiestos.update({
@@ -644,6 +643,10 @@ export class ManifiestosService {
             },
           })
         : null;
+      if (current.orden_venta_id && !orden)
+        throw new NotFoundException('La OV del manifiesto ya no está disponible.');
+      const origen = orden ? await rastrearRecepcionOV(tx, orden) : null;
+      const requiereRecepcion = orden?.tipo_venta === 'SERVICIO_REGENERACION';
       const esperado = pesoEsperado(current.peso_pedido, orden);
       const enRango = !esperado || (current.peso_llegada != null && pesoEnRango(esperado, current.peso_llegada));
       if (esperado) checklist.pesoDentroRango = enRango;
