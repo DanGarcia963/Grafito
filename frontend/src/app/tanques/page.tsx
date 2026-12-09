@@ -1403,8 +1403,8 @@ export default function TanquesPage() {
                       Cliente propietario (solo si es material de cliente)
                       <select name="propietario_id" className={input} defaultValue="">
                         <option value="">Sin propietario / propio</option>
-                        {cat.personas?.map((p: any) => (
-                          <option key={p.id_Persona} value={p.id_Persona}>{p.nombre}</option>
+                        {cat.clientes?.map((p: any) => (
+                          <option key={p.id_Persona} value={p.id_Persona}>{p.nombre} · {p.tipo_persona}</option>
                         ))}
                       </select>
                     </label>
@@ -1469,9 +1469,9 @@ export default function TanquesPage() {
                       Remitente / cliente propietario
                       <select required name="remitente_id" className={input}>
                         <option value="">Selecciona</option>
-                        {cat.personas?.map((p: any) => (
+                        {cat.remitentes?.map((p: any) => (
                           <option key={p.id_Persona} value={p.id_Persona}>
-                            {p.nombre}
+                            {p.nombre} · {p.tipo_persona}
                           </option>
                         ))}
                       </select>
