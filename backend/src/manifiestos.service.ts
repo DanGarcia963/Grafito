@@ -216,9 +216,26 @@ export class ManifiestosService {
   }
 
   async catalogos(user: Usuario) {
+    const historicos = await this.prisma.manifiestos.findMany({
+      where: { operador_id: { not: null } },
+      select: { operador_id: true },
+      distinct: ['operador_id'],
+    });
+    const idsOperadoresHistoricos = historicos.flatMap(x =>
+      x.operador_id == null ? [] : [x.operador_id]);
     const [operadores, ordenes, clientes] = await Promise.all([
       this.prisma.personas.findMany({
-        where: { estatus: 'ACTIVO' },
+        where: {
+          estatus: 'ACTIVO',
+          OR: [
+            { tipo_persona: {
+              in: ['OPERADOR','CHOFER','CONDUCTOR','TRANSPORTISTA','OPERADOR_TRANSPORTE'],
+              mode: 'insensitive',
+            } },
+            ...(idsOperadoresHistoricos.length
+              ? [{ id_Persona: { in: idsOperadoresHistoricos } }] : []),
+          ],
+        },
         select: { id_Persona: true, nombre: true, tipo_persona: true },
         orderBy: { nombre: 'asc' },
       }),
