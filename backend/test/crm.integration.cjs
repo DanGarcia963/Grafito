@@ -146,8 +146,11 @@ test('CRM integral: prospecto, varias muestras, reporte, revisiones, compra, rec
       /Indica a cuál exposición/,
     );
     const productoRegistrado = await id.crearProducto({ nombre: 'Producto por texto', UM: 'Litros' }, seller);
-    const productoDuplicado = await id.crearProducto({ nombre: 'PRODUCTO POR TEXTO', UM: 'Litros' }, seller);
-    assert.equal(productoRegistrado.data.id_Produc_Mater, productoDuplicado.data.id_Produc_Mater);
+    await assert.rejects(
+      id.crearProducto({ nombre: 'PRODUCTO POR TEXTO', UM: 'Litros' }, seller),
+      /Ya existe el producto/,
+    );
+    assert.ok(productoRegistrado.data.id_Produc_Mater > 0);
     const documento = await crm.subirDocumentoCuenta(
       account.persona_id,
       'CONSTANCIA_FISCAL',
@@ -581,9 +584,9 @@ test('CRM integral: prospecto, varias muestras, reporte, revisiones, compra, rec
       consumos: [{ reserva_id: reserva.id, cantidad: '40' }],
     };
     const lote1 = (await produccion.iniciarLote(inicio, operario)).data;
-    assert.equal(
-      (await produccion.iniciarLote(inicio, operario)).data.id_Lote_Produccion,
-      lote1.id_Lote_Produccion,
+    await assert.rejects(
+      produccion.iniciarLote(inicio, operario),
+      /ya fue iniciado/,
     );
     assert.equal(
       await p.movimientos_inventario.count({
@@ -699,7 +702,10 @@ test('CRM integral: prospecto, varias muestras, reporte, revisiones, compra, rec
     const recepcion = (
       await produccion.recibirMaterial(recepcionBody, operario)
     ).data;
-    await produccion.recibirMaterial(recepcionBody, operario);
+    await assert.rejects(
+      produccion.recibirMaterial(recepcionBody, operario),
+      /Ya existe la recepción/,
+    );
     assert.equal(await p.lotes_llegada.count(), 1);
     const entrada = await p.lotes_inventario.findFirst({
       where: { recepcion_id: recepcion.id },
