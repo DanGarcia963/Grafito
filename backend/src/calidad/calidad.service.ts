@@ -1422,6 +1422,29 @@ export class CalidadService {
     return { success: true, data: result };
   }
 
+  async registrarAnalista(nombreEntrada: unknown, actor: string) {
+    const nombre = String(nombreEntrada ?? '').trim().replace(/\s+/g, ' ');
+    if (nombre.length < 3 || nombre.length > 150)
+      throw new BadRequestException('Captura el nombre completo del laboratorista (3 a 150 caracteres).');
+    const persona = await this.prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${'persona-lab:' + nombre.toLowerCase()}))::text`;
+      const anterior = await tx.personas.findFirst({
+        where: { nombre: { equals: nombre, mode: 'insensitive' } },
+        select: { id_Persona: true, nombre: true, tipo_persona: true },
+      });
+      if (anterior)
+        throw new ConflictException(
+          `Ya existe la persona "${anterior.nombre}" (ID ${anterior.id_Persona}, categoría ${anterior.tipo_persona}). Selecciónala o solicita corregir su categoría; no se duplicó.`,
+        );
+      return tx.personas.create({
+        data: { nombre, tipo_persona: 'LABORATORISTA' },
+        select: { id_Persona: true, nombre: true },
+      });
+    });
+    this.eventos.notificar('MUESTRA_ACTUALIZADA', { catalogo: 'LABORATORISTAS', actor });
+    return { success: true, data: persona };
+  }
+
   async buscarAnalistas(query: string) {
     try {
       const historicos = await this.prisma.muestras.findMany({
