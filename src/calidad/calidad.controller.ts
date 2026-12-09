@@ -174,6 +174,12 @@ export class CalidadController {
     return this.calidadService.actualizarEstatusMuestra(body);
   }
 
+  @Areas('calidad')
+  @Post('analistas')
+  crearAnalista(@Body() b: { nombre?: string }, @Req() r: any) {
+    return this.calidadService.registrarAnalista(b?.nombre, r.usuario.usuario);
+  }
+
   @Get('buscarAnalistas')
   async buscarAnalistas(@Query('q') query: string) {
     if (!query || query.trim() === '') {
