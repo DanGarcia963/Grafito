@@ -192,7 +192,11 @@ export async function rastrearRecepcionOV(
     listaRecepciones.set(p.recepcion_id, item);
   }
   return {
-    valida: pruebas.length > 0,
+    // Un manifiesto representa una recepción documental concreta; si la OV
+    // deriva de varias recepciones, hay que identificar cuál corresponde al
+    // documento en vez de acreditar arbitrariamente cualquiera de ellas.
+    valida: pruebas.length > 0 && listaRecepciones.size === 1,
+    ambigua: listaRecepciones.size > 1,
     directa: pruebas.some(p => p.via === 'DIRECTA'),
     por_consumo: pruebas.some(p => p.via === 'CONSUMO_PRODUCCION'),
     pruebas,
