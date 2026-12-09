@@ -240,6 +240,7 @@ const [especificacionesGuardadas, setEspecificacionesGuardadas] = useState<any[]
 const [loadingEspecificaciones, setLoadingEspecificaciones] = useState<boolean>(false);
 
   const [analistaNombre, setAnalistaNombre] = useState<string>('');
+  const [analistaSeleccionadoId, setAnalistaSeleccionadoId] = useState<number | null>(null);
 const [sugerenciasAnalistas, setSugerenciasAnalistas] = useState<any[]>([]);
 const [mostrarSugerencias, setMostrarSugerencias] = useState<boolean>(false);
 
@@ -949,6 +950,8 @@ const guardarResultados = async (e: React.FormEvent) => {
           )
         : null;
 
+    if (!analistaSeleccionadoId)
+      throw new Error('Selecciona un laboratorista existente antes de finalizar el análisis.');
     const respuesta = await fetch(`${API_URL}/api/calidad/finalizarAnalisis`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -957,6 +960,7 @@ const guardarResultados = async (e: React.FormEvent) => {
         dictamen,
         observaciones,
         analistaNombre: analistaNombre.trim(),
+        analista_id: analistaSeleccionadoId,
         aditivos_ajuste: aditivosPayload?.length ? aditivosPayload : null,
       }),
     });
@@ -1252,6 +1256,7 @@ const guardarResultados = async (e: React.FormEvent) => {
 
 const buscarAnalistas = async (query: string) => {
   setAnalistaNombre(query);
+  setAnalistaSeleccionadoId(null);
   if (query.trim().length < 2) {
     setSugerenciasAnalistas([]);
     return;
@@ -1269,8 +1274,9 @@ const buscarAnalistas = async (query: string) => {
   }
 };
 
-const seleccionarAnalista = (nombre: string) => {
+const seleccionarAnalista = (id: number, nombre: string) => {
   setAnalistaNombre(nombre);
+  setAnalistaSeleccionadoId(id);
   setMostrarSugerencias(false);
 };
 
@@ -2531,16 +2537,21 @@ return (
                         value={analistaNombre}
                         onChange={(e) => buscarAnalistas(e.target.value)}
                         onFocus={() => analistaNombre.length >= 2 && setMostrarSugerencias(true)}
-                        placeholder="Escribe el nombre del analista..."
+                        placeholder="Busca un laboratorista registrado y selecciónalo..."
                         className="w-full bg-slate-950 text-slate-200 border border-slate-800 rounded-xl px-3 py-2.5 text-sm font-medium focus:outline-none focus:border-cyan-500/50 transition-all"
                       />
 
+                      <p className="mt-1 text-xs text-slate-400">
+                        {analistaSeleccionadoId
+                          ? "Laboratorista seleccionado: ID " + analistaSeleccionadoId
+                          : "Elige una persona de las sugerencias; escribir un nombre no registra una persona."}
+                      </p>
                       {mostrarSugerencias && sugerenciasAnalistas.length > 0 && (
                         <ul className="absolute z-10 w-full mt-1 bg-slate-900 border border-slate-800 rounded-xl max-h-40 overflow-y-auto shadow-lg">
                           {sugerenciasAnalistas.map((item) => (
                             <li
                               key={item.id}
-                              onClick={() => seleccionarAnalista(item.nombre)}
+                              onClick={() => seleccionarAnalista(item.id, item.nombre)}
                               className="px-3 py-2 text-sm text-slate-300 hover:bg-slate-800 cursor-pointer transition-colors"
                             >
                               {item.nombre}
