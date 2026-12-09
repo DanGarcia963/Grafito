@@ -851,6 +851,7 @@ const muestraData = getMuestraData(muestra);
     setObservaciones('');
     setDictamen('APROBADO');
     setAnalistaNombre('');
+  setAnalistaSeleccionadoId(null);
     setParametroAAgregar('');
 
     const catalogoParametros = parametros.length > 0 ? parametros : await fetchParametros();
@@ -890,6 +891,7 @@ const cerrarModal = () => {
   setAditivosAjuste([]);
   setObservaciones('');
   setAnalistaNombre('');
+  setAnalistaSeleccionadoId(null);
 };
 
   const handleMedicionChange = (paramId: number, valor: string) => {
