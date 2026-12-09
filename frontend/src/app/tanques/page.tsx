@@ -312,6 +312,17 @@ export default function TanquesPage() {
       t.estatus_proceso === "VACIO" &&
       !lotes.some((l) => l.tanque_id === t.id_Equipos_Tanques),
   );
+  // El botón debe permitir inspeccionar la OP aunque falten prerequisitos.
+  // El formulario y el backend conservan los bloqueos de consumo real.
+  const motivosInicio = (op: any): string[] => {
+    const motivos: string[] = [];
+    if (!libres.length)
+      motivos.push("No hay tanques Grafito operativos y vacíos sin un LP asociado. Revisa el estado físico de los tanques y las descargas pendientes.");
+    if (!(op.reservas_material ?? []).some((r: any) =>
+      r.estado === "ACTIVA" && Number(r.pendiente) > 0))
+      motivos.push("Esta OP no tiene reservas activas con cantidad pendiente. Primero reserva materia prima liberada para esta orden.");
+    return motivos;
+  };
   const gruposMuestrasProduccion = [
     {
       key: "MUESTRA_POR_AJUSTE",
@@ -664,16 +675,14 @@ export default function TanquesPage() {
                       ["PLANIFICADA", "EN_PROCESO"].includes(o.estado_Plan) && (
                         <button
                           className={boton}
-                          disabled={
-                            busy ||
-                            !libres.length ||
-                            !o.reservas_material.some(
-                              (r: any) =>
-                                r.estado === "ACTIVA" &&
-                                Number(r.pendiente) > 0,
-                            )
-                          }
-                          onClick={() => setForm({ tipo: "iniciar", dato: o })}
+                          disabled={busy}
+                          title={motivosInicio(o).length
+                            ? "Revisar requisitos pendientes para iniciar el LP"
+                            : "Seleccionar tanque y materia prima del LP"}
+                          onClick={() => {
+                            setError("");
+                            setForm({ tipo: "iniciar", dato: o });
+                          }}
                         >
                           Iniciar lote en tanque
                         </button>
@@ -1387,6 +1396,27 @@ export default function TanquesPage() {
               }}
             >
               <fieldset disabled={busy} className="grid gap-4">
+                {form.tipo === "iniciar" && (
+                  <section className="rounded-lg border border-amber-700/70 bg-amber-950/30 p-3 text-sm"
+                    aria-live="polite">
+                    <p className="font-semibold text-amber-200">
+                      {motivosInicio(form.dato).length
+                        ? "Antes de iniciar el lote, resuelve estos requisitos:"
+                        : "La OP tiene reservas y existe un tanque libre."}
+                    </p>
+                    {motivosInicio(form.dato).length > 0 ? (
+                      <ul className="mt-2 list-disc space-y-1 pl-5 text-amber-100">
+                        {motivosInicio(form.dato).map((motivo, indice) =>
+                          <li key={indice}>{motivo}</li>)}
+                      </ul>
+                    ) : (
+                      <p className="mt-1 text-slate-300">
+                        Selecciona el tanque, el folio del LP y los contenedores o cantidades a cargar.
+                        Se validará nuevamente la disponibilidad antes del consumo.
+                      </p>
+                    )}
+                  </section>
+                )}
                 {form.tipo === "lote-pendiente" && (
                   <>
                     <p>Registra el folio del lote antes de definir su OP. Este paso no consume inventario ni ocupa un tanque.</p>
@@ -1913,8 +1943,12 @@ export default function TanquesPage() {
                   </p>
                 )}
                 <div className="flex gap-2">
-                  <button className={boton}>
-                    {busy ? "Guardando…" : "Guardar"}
+                  <button className={boton}
+                    disabled={busy || (form.tipo === "iniciar" && motivosInicio(form.dato).length > 0)}
+                    title={form.tipo === "iniciar" && motivosInicio(form.dato).length > 0
+                      ? "Resuelve los requisitos de tanque y reserva indicados arriba"
+                      : undefined}>
+                    {busy ? "Guardando…" : form.tipo === "iniciar" ? "Iniciar lote" : "Guardar"}
                   </button>
                   <button
                     className={boton}
