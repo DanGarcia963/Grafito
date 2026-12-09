@@ -980,6 +980,15 @@ export class CalidadService {
           throw new BadRequestException(
             'Selecciona un laboratorista activo previamente registrado. No se crean personas automáticamente desde un dictamen.',
           );
+        if (analistaId != null && analista.tipo_persona.toUpperCase() !== 'LABORATORISTA') {
+          const historial = await this.prisma.muestras.count({
+            where: { area_Muestra: 'CALIDAD', analista_id: analista.id_Persona },
+          });
+          if (!historial)
+            throw new BadRequestException(
+              'La persona no está registrada como laboratorista ni figura en dictámenes históricos. Corrige su categoría antes de seleccionarla.',
+            );
+        }
         idAnalista = analista.id_Persona;
       }
 
