@@ -741,6 +741,7 @@ export default function VentasCRM() {
       },
       ...(ov?.unidad === "Kilogramos" ? [
         field("tolerancia_entrega_kg", "Tolerancia comercial autorizada en kg (0 a 2%, máximo 50 kg)", "number", false, ov?.tolerancia_entrega_kg ?? "0"),
+        field("justificacion_tolerancia", "Justificación de tolerancia (obligatoria si la tolerancia es mayor a cero)", "textarea"),
       ] : []),
       field("fecha_compromiso", "Fecha compromiso", "date"),
       field("observaciones", "Observaciones", "textarea"),
@@ -1544,6 +1545,12 @@ export default function VentasCRM() {
                 La tolerancia solo permite conciliar diferencias menores entre el peso real
                 de los contenedores y lo pedido; no inventa ni corrige kg del inventario.
               </p>
+              <label className="flex items-start gap-2 text-sm">
+                <input type="checkbox" name="confirmar_referencia_duplicada" value="true"/>
+                <span>Confirmo que el cliente utiliza el mismo número de orden de compra
+                  para varias OV. Si existe una referencia igual, el sistema avisará
+                  y solo permitirá continuar con esta confirmación marcada.</span>
+              </label>
               <EspecificacionesMaterial
                 config={ov?.producto?.configuracion_operativa}
                 unidad={ov?.unidad}
