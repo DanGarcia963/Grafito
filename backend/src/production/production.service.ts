@@ -987,13 +987,10 @@ export class ProductionService {
     const data = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`apertura:${folio}`}))::text`;
       const previo = await tx.lotes_inventario.findUnique({ where: { folio } });
-      if (previo) {
-        if (previo.origen !== 'APERTURA')
-          throw new ConflictException(
-            'El folio ya pertenece a otro movimiento',
-          );
-        return previo;
-      }
+      if (previo)
+        throw new ConflictException(
+          `Ya existe el lote de inventario ${previo.folio} (ID ${previo.id}). Consulta su kardex antes de registrar otra apertura.`,
+        );
       const producto = await tx.productos_materiales.findUnique({
         where: { id_Produc_Mater: idValido(b.producto_id) },
       });
@@ -1165,11 +1162,10 @@ export class ProductionService {
       const existente = await tx.lotes_produccion.findUnique({
         where: { no_Lote: folio },
       });
-      if (existente) {
-        if (existente.estado === 'PENDIENTE' && !existente.orden_Produccion_id)
-          return existente;
-        throw new ConflictException('El folio ya está asociado a otro lote');
-      }
+      if (existente)
+        throw new ConflictException(
+          `Ya existe el LP ${existente.no_Lote} (ID ${existente.id_Lote_Produccion}, estado ${existente.estado}). Utiliza Vincular OP o Iniciar lote; no crees otro registro.`,
+        );
       const lote = await tx.lotes_produccion.create({
         data: {
           no_Lote: folio,
@@ -1272,7 +1268,10 @@ export class ProductionService {
           throw new BadRequestException(
             'Folio ocupado o lote pendiente sin vincular a esta OP',
           );
-        if (existente.estado !== 'PENDIENTE') return existente;
+        if (existente.estado !== 'PENDIENTE')
+          throw new ConflictException(
+            `El LP ${existente.no_Lote} ya fue iniciado (estado ${existente.estado}). No se crea un segundo lote.`,
+          );
         if (existente.tanque_id)
           throw new ConflictException(
             'El lote pendiente ya está asignado a un tanque',
@@ -1509,7 +1508,10 @@ export class ProductionService {
       const previo = await tx.lotes_inventario.findFirst({
         where: { lote_produccion_id: id },
       });
-      if (previo) return previo;
+      if (previo)
+        throw new ConflictException(
+          `Este LP ya tiene un PT registrado (${previo.folio}, inventario ID ${previo.id}). Consulta la descarga existente; no vuelvas a descargarlo.`,
+        );
       if (lote.estado !== 'EN_PROCESO' || !lote.tanque_id)
         throw new BadRequestException('Lote no disponible para descarga');
       if (
@@ -1769,7 +1771,10 @@ export class ProductionService {
       const previo = await tx.lotes_llegada.findUnique({
         where: { no_lote: folio },
       });
-      if (previo) return previo;
+      if (previo)
+        throw new ConflictException(
+          `Ya existe la recepción ${previo.no_lote} (ID ${previo.id}). Abre su checklist en lugar de dar de alta otra llegada.`,
+        );
       const remitente = idValido(b.remitente_id),
         producto = await tx.productos_materiales.findUnique({
           where: { id_Produc_Mater: idValido(b.producto_id) },
