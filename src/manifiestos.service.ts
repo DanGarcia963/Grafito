@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { Prisma, manifiestos } from '@prisma/client';
 import { EventsGateway } from './events.gateway';
+import { rastrearRecepcionOV } from './manifiestos.trazabilidad';
 import { PrismaService } from './prisma.service';
 import { Usuario } from './auth/auth.service';
 import { escaparHtmlCorreo, logoCorreoHtml, MailjetService } from './correo/mailjet.service';
@@ -231,6 +232,54 @@ export class ManifiestosService {
     };
   }
 
+  /**
+   * Mapa en tiempo real del manifiesto y las recepciones que respaldan la OV.
+   * Puede demostrar procedencia indirecta por consumo de MP sin cambiar
+   * la FK opcional de inventario a venta (una MP puede servir a varias OV).
+   */
+  async trazabilidad(id: number) {
+    const manifiesto = await this.prisma.manifiestos.findUnique({
+      where: { id },
+      select: {
+        id: true, no_Manifiesto: true, orden_venta_id: true,
+        peso_pedido: true, peso_llegada: true,
+        orden_venta: {
+          select: {
+            id: true, folio: true, persona_id: true, producto_id: true,
+            tipo_venta: true, cantidad: true,
+          },
+        },
+      },
+    });
+    if (!manifiesto) throw new NotFoundException('Manifiesto no encontrado.');
+    const orden = manifiesto.orden_venta;
+    const origen = orden
+      ? await rastrearRecepcionOV(this.prisma, orden)
+      : { valida: false, directa: false, por_consumo: false, pruebas: [], recepciones: [] };
+    // Una recepción de 4000 kg y PT de 3400 kg NO deben equipararse.
+    // La diferencia de almacén vs manifiesto no se modifica automáticamente.
+    const recepcionUnica = origen.recepciones.length === 1 ? origen.recepciones[0] : null;
+    const diferencia = recepcionUnica && manifiesto.peso_llegada != null
+      ? new Prisma.Decimal(recepcionUnica.kg_entrada).sub(manifiesto.peso_llegada).toString()
+      : null;
+    return { success: true, data: {
+      manifiesto: {
+        id: manifiesto.id, folio: manifiesto.no_Manifiesto,
+        orden_venta_id: manifiesto.orden_venta_id,
+        orden_venta_folio: orden?.folio ?? null,
+        tipo_venta: orden?.tipo_venta ?? null,
+        cantidad_comercial_kg: orden?.cantidad.toString() ?? null,
+        peso_referencia_manifiesto_kg: manifiesto.peso_pedido?.toString() ?? null,
+        peso_declarado_llegada_kg: manifiesto.peso_llegada?.toString() ?? null,
+      },
+      ...origen,
+      diferencia_almacen_menos_manifiesto_kg: diferencia,
+      aviso_pesaje: diferencia !== null && new Prisma.Decimal(diferencia).abs().gt(0)
+        ? 'Existe diferencia entre el peso asentado en Almacén y el del manifiesto. Conciliar contra el comprobante; no se puede corregir por inferencia.'
+        : null,
+    } };
+  }
+
   async catalogos(user: Usuario) {
     const historicos = await this.prisma.manifiestos.findMany({
       where: { operador_id: { not: null } },
@@ -425,7 +474,7 @@ export class ManifiestosService {
 
       const esperado = pesoEsperado(
         pesoPedidoIngresado,
-        orden ? { cantidad: orden.cantidad, unidad: orden.unidad } : null,
+        orden ? { cantidad: orden.cantidad, unidad: orden.unidad, tipo_venta: orden.tipo_venta } : null,
       );
       if (esperado && !pesoEnRango(esperado, pesoLlegada))
         throw new BadRequestException('El peso de llegada difiere más de 500 kg del peso del pedido. Usa el flujo de pesaje para revisarlo.');
@@ -528,9 +577,10 @@ export class ManifiestosService {
       const orden = current.orden_venta_id
         ? await tx.crm_ordenes_venta.findUnique({
             where: { id: current.orden_venta_id },
-            select: { cantidad: true, unidad: true },
+            select: { cantidad: true, unidad: true, tipo_venta: true },
           })
         : null;
+      // En regeneración la cantidad de la OV es PT, no materia prima de llegada.
       const esperado = pesoEsperado(current.peso_pedido, orden);
       const enRango = esperado ? pesoEnRango(esperado, peso) : true;
       const updated = await tx.manifiestos.update({
@@ -583,19 +633,27 @@ export class ManifiestosService {
         ? await tx.crm_ordenes_venta.findUnique({
             where: { id: current.orden_venta_id },
             select: {
+              id: true,
+              persona_id: true,
+              producto_id: true,
+              tipo_venta: true,
               cantidad: true,
               unidad: true,
               orden_cliente: true,
-              materiales_recibidos: { select: { id: true }, take: 1 },
             },
           })
         : null;
+      if (current.orden_venta_id && !orden)
+        throw new NotFoundException('La OV del manifiesto ya no está disponible.');
+      const origen = orden ? await rastrearRecepcionOV(tx, orden) : null;
+      const requiereRecepcion = orden?.tipo_venta === 'SERVICIO_REGENERACION';
       const esperado = pesoEsperado(current.peso_pedido, orden);
       const enRango = !esperado || (current.peso_llegada != null && pesoEnRango(esperado, current.peso_llegada));
       if (esperado) checklist.pesoDentroRango = enRango;
       const faltantes = checklistPendiente(checklist, {
         esGkn: current.es_gkn,
         tieneOrdenVenta: current.orden_venta_id != null,
+        requiereRecepcion,
         tienePesoEsperado: esperado != null,
       });
       const datosObligatorios: [string | null, string][] = [
@@ -613,8 +671,10 @@ export class ManifiestosService {
       ];
       for (const [value, label] of datosObligatorios)
         if (!value) faltantes.push(`${label}: falta capturar el dato.`);
-      if (current.orden_venta_id && !orden?.materiales_recibidos.length)
-        throw new BadRequestException('El inventario de esta OV todavía no está relacionado. Almacén debe registrar o vincular la recepción para que SHyMA pueda validar la trazabilidad.');
+      if (requiereRecepcion && !origen?.valida)
+        throw new BadRequestException(
+          'No se encontró una recepción de materia prima liberada y trazable a esta OV. SHyMA acepta vínculo directo o la cadena comprobada OV → contenedor PT → LP → consumo de MP → recepción con checklist completo. Revisa los vínculos antes de crear otra recepción.',
+        );
       if (current.orden_venta_id && !current.numero_compra && !orden?.orden_cliente)
         faltantes.push('Número de compra de la venta: falta capturar el dato.');
       const next = faltantes.length ? 'CORRECCION_DATOS' : 'CONTADURIA';
@@ -628,6 +688,11 @@ export class ManifiestosService {
       });
       await this.auditar(tx, updated, current.estado, faltantes.length ? 'CHECKLIST_REQUIERE_CORRECCION' : 'CHECKLIST_VALIDADO', user, {
         faltantes,
+        ...(origen?.valida ? {
+          trazabilidad_tipo: origen.directa ? 'DIRECTA' : 'CONSUMO_PRODUCCION',
+          recepciones_id: origen.recepciones.map(x => x.id),
+          materia_prima_id: [...new Set(origen.pruebas.map(x => x.materia_prima_id))],
+        } : {}),
       });
       return { item: updated, faltantes };
     });
@@ -682,13 +747,18 @@ export class ManifiestosService {
           ? await tx.crm_ordenes_venta.findUnique({
               where: { id: current.orden_venta_id },
               select: {
+                id: true,
+                persona_id: true,
+                producto_id: true,
+                tipo_venta: true,
                 cantidad: true,
                 unidad: true,
                 orden_cliente: true,
-                materiales_recibidos: { select: { id: true }, take: 1 },
               },
             })
           : null;
+        const origen = orden ? await rastrearRecepcionOV(tx, orden) : null;
+        const requiereRecepcion = orden?.tipo_venta === 'SERVICIO_REGENERACION';
         const esperado = pesoEsperado(current.peso_pedido, orden);
         const dentroDelRango = !esperado || (
           current.peso_llegada != null && pesoEnRango(esperado, current.peso_llegada)
@@ -698,8 +768,8 @@ export class ManifiestosService {
           pendientes.push('SHyMA debe confirmar la clasificación GKN del manifiesto.');
         if (checklistActual.registroBitacora !== true)
           pendientes.push('SHyMA debe confirmar el registro en la bitácora de residuos.');
-        if (current.orden_venta_id && !orden?.materiales_recibidos.length)
-          pendientes.push('La OV debe quedar relacionada con el inventario recibido.');
+        if (requiereRecepcion && !origen?.valida)
+          pendientes.push('La OV no tiene recepción de materia prima documentada por vínculo directo ni por consumos reales de LP con PT asignado.');
         if (!dentroDelRango)
           pendientes.push('El peso de llegada debe estar dentro de ±500 kg del peso pedido.');
         const checklistCorregido: ChecklistManifiesto = {
@@ -715,7 +785,9 @@ export class ManifiestosService {
             transportistaRegistroSct: Boolean(merged.transportista_registro_sct),
           }),
           ...(current.orden_venta_id ? {
-            certificadoTrazable: Boolean(orden?.materiales_recibidos.length),
+            ...(requiereRecepcion ? {
+              certificadoTrazable: Boolean(origen?.valida && checklistActual.certificadoTrazable === true),
+            } : {}),
             numeroCompra: Boolean(merged.numero_compra ?? orden?.orden_cliente),
           } : {}),
           ...(esperado ? { pesoDentroRango: dentroDelRango } : {}),
@@ -723,6 +795,7 @@ export class ManifiestosService {
         pendientes.push(...checklistPendiente(checklistCorregido, {
           esGkn,
           tieneOrdenVenta: current.orden_venta_id != null,
+          requiereRecepcion,
           tienePesoEsperado: esperado != null,
         }));
         if (pendientes.length)
