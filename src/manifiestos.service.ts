@@ -672,8 +672,9 @@ export class ManifiestosService {
       for (const [value, label] of datosObligatorios)
         if (!value) faltantes.push(`${label}: falta capturar el dato.`);
       if (requiereRecepcion && !origen?.valida)
-        throw new BadRequestException(
-          'No se encontró una recepción de materia prima liberada y trazable a esta OV. SHyMA acepta vínculo directo o la cadena comprobada OV → contenedor PT → LP → consumo de MP → recepción con checklist completo. Revisa los vínculos antes de crear otra recepción.',
+        throw new BadRequestException(origen?.ambigua
+          ? 'La OV tiene varias recepciones de materia prima posibles. Para este manifiesto no es seguro elegir una automáticamente: concilia la documentación con Almacén y vincula la recepción específica.'
+          : 'No se encontró una recepción de materia prima liberada y trazable a esta OV. SHyMA acepta vínculo directo o la cadena comprobada OV → contenedor PT → LP → consumo de MP → recepción con checklist completo. Revisa los vínculos antes de crear otra recepción.',
         );
       if (current.orden_venta_id && !current.numero_compra && !orden?.orden_cliente)
         faltantes.push('Número de compra de la venta: falta capturar el dato.');
@@ -769,7 +770,9 @@ export class ManifiestosService {
         if (checklistActual.registroBitacora !== true)
           pendientes.push('SHyMA debe confirmar el registro en la bitácora de residuos.');
         if (requiereRecepcion && !origen?.valida)
-          pendientes.push('La OV no tiene recepción de materia prima documentada por vínculo directo ni por consumos reales de LP con PT asignado.');
+          pendientes.push(origen?.ambigua
+            ? 'Hay varias recepciones de MP relacionadas: concilia y selecciona la que corresponde a este manifiesto.'
+            : 'La OV no tiene recepción de materia prima documentada por vínculo directo ni por consumos reales de LP con PT asignado.');
         if (!dentroDelRango)
           pendientes.push('El peso de llegada debe estar dentro de ±500 kg del peso pedido.');
         const checklistCorregido: ChecklistManifiesto = {
