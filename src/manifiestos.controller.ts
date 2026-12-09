@@ -105,6 +105,12 @@ export class ManifiestosController {
     return this.service.pesar(id, body, file, request.usuario);
   }
 
+  @Get(':id/trazabilidad')
+  @Header('Cache-Control', 'private, no-store')
+  trazabilidad(@Param('id', ParseIntPipe) id: number) {
+    return this.service.trazabilidad(id);
+  }
+
   @Post(':id/verificar')
   @Areas('seguridad')
   verificar(
