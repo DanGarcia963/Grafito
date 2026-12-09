@@ -355,7 +355,8 @@ export default function ManifiestosPage() {
               <dl className="mt-3 space-y-1.5 text-xs">
                 <div className="flex justify-between gap-2"><dt className="text-slate-500">Generador</dt><dd className="text-right text-slate-300">{m.razon_social_generadora ?? m.orden_venta?.cliente.nombre ?? '—'}</dd></div>
                 <div className="flex justify-between gap-2"><dt className="text-slate-500">Residuo</dt><dd className="text-right text-slate-300">{m.nombre_residuo ?? '—'}</dd></div>
-                <div className="flex justify-between gap-2"><dt className="text-slate-500">Peso pedido</dt><dd className="text-right text-slate-300">{m.peso_pedido ?? m.orden_venta?.cantidad ?? '—'} {m.peso_pedido || m.orden_venta?.unidad === 'Kilogramos' ? 'kg' : m.orden_venta?.unidad ?? ''}</dd></div>
+                <div className="flex justify-between gap-2"><dt className="text-slate-500">{m.orden_venta?.tipo_venta === 'SERVICIO_REGENERACION' ? 'Peso previsto MP' : 'Peso pedido'}</dt><dd className="text-right text-slate-300">{m.orden_venta?.tipo_venta === 'SERVICIO_REGENERACION' ? (m.peso_pedido && Number(m.peso_pedido) !== Number(m.orden_venta.cantidad) ? `${m.peso_pedido} kg` : 'Sin previsión separada') : `${m.peso_pedido ?? m.orden_venta?.cantidad ?? '—'} ${m.peso_pedido || m.orden_venta?.unidad === 'Kilogramos' ? 'kg' : m.orden_venta?.unidad ?? ''}`}</dd></div>
+                {m.orden_venta?.tipo_venta === 'SERVICIO_REGENERACION' && <div className="flex justify-between gap-2"><dt className="text-slate-500">PT solicitado en OV</dt><dd className="text-right text-slate-300">{m.orden_venta.cantidad} {m.orden_venta.unidad}</dd></div>}
                 <div className="flex justify-between gap-2"><dt className="text-slate-500">Peso llegada</dt><dd className="text-right text-slate-300">{m.peso_llegada ? `${m.peso_llegada} kg` : '—'}</dd></div>
                 <div className="flex justify-between gap-2"><dt className="text-slate-500">Operador</dt><dd className="text-right text-slate-300">{m.operador?.nombre ?? '—'}</dd></div>
               </dl>
@@ -402,7 +403,7 @@ export default function ManifiestosPage() {
         <label className="sm:col-span-2">Cliente registrado (para poder enviarle el manifiesto)<select name="cliente_id" className="field"><option value="">Selecciona cliente si no hay OV</option>{catalogs.clientes.map(p => <option key={p.id_Persona} value={p.id_Persona}>{p.nombre}{p.crm_perfil_comercial?.correo ? ` · ${p.crm_perfil_comercial.correo}` : ' · sin correo'}</option>)}</select></label>
         <label>Razón social generadora<input name="razon_social_generadora" required maxLength={200} className="field" /></label>
         <label>Nombre del residuo<input name="nombre_residuo" required maxLength={200} className="field" /></label>
-        <label>Peso pedido (kg, opcional)<input name="peso_pedido" type="number" min="0.0001" step="0.0001" className="field" /></label>
+        <label>Peso previsto del material a recibir (kg, opcional)<input name="peso_pedido" type="number" min="0.0001" step="0.0001" className="field" /></label>
         <label className="flex items-center gap-2 self-end rounded-lg border border-slate-700 bg-slate-950 p-3 text-xs"><input type="checkbox" name="es_gkn" /> Es GKN (obligatorio si no hay OV)</label>
         <p className="text-xs text-slate-400 sm:col-span-2">Al elegir una OV se conserva el manifiesto generado al confirmar esa venta. Sin OV, completa el cliente y marca GKN para registrar una recepción independiente.</p>
         <button disabled={busy === 0} className="rounded-lg bg-cyan-700 px-4 py-2 font-semibold hover:bg-cyan-600 disabled:opacity-50 sm:col-span-2">Crear solicitud para Recolección</button>
@@ -412,7 +413,7 @@ export default function ManifiestosPage() {
           <label className="sm:col-span-2">Orden de venta (opcional)<select name="orden_venta_id" className="field"><option value="">Sin OV · GKN independiente</option>{catalogs.ordenes.map(o => <option key={o.id} value={o.id}>{o.folio} · {o.cliente.nombre} · {o.cantidad} {o.unidad}</option>)}</select></label>
           <label className="sm:col-span-2">Cliente registrado<select name="cliente_id" className="field"><option value="">Se toma del cliente de la OV o selecciona uno</option>{catalogs.clientes.map(p => <option key={p.id_Persona} value={p.id_Persona}>{p.nombre}{p.crm_perfil_comercial?.correo ? ` · ${p.crm_perfil_comercial.correo}` : ' · sin correo'}</option>)}</select></label>
           <MetadataInputs operators={catalogs.operadores} withAssignment allowGknEdit complete />
-          <label>Peso pedido (kg, opcional)<input name="peso_pedido" type="number" min="0.0001" step="0.0001" className="field" /></label>
+          <label>Peso previsto del material a recibir (kg, opcional)<input name="peso_pedido" type="number" min="0.0001" step="0.0001" className="field" /></label>
           <label>Peso de llegada (kg)<input required name="peso_llegada" type="number" min="0.0001" step="0.0001" className="field" /></label>
           <label>PDF del manifiesto (opcional)<input name="documento_manifiesto" type="file" accept="application/pdf,.pdf" className="field" /></label>
           <label>PDF de llegada a almacén (opcional)<input name="documento_llegada" type="file" accept="application/pdf,.pdf" className="field" /></label>
