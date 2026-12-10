@@ -216,7 +216,7 @@ export default function PortalMovimientosSemanales({ clienteId, esProduccion, ti
           </p>}
         </div>}
         {datos.movimientosAnuales === 0 && <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">
-          {entradas ? 'Sin entradas de grafito con recepción confirmada y checklist completo en ' :
+          {entradas ? 'Sin entradas de grafito registradas en ' :
             'Sin entregas de grafito regenerado acreditadas en '} {datos.anio}.
         </div>}
       </div>
