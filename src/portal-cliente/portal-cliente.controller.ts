@@ -15,13 +15,22 @@ export class PortalClienteController {
     return this.portal.clientes();
   }
 
+  @Get('entradas-semanales')
+  @Header('Cache-Control', 'private, no-store')
+  @Header('X-Content-Type-Options', 'nosniff')
+  entradasSemanales(@Req() req: any, @Query() query: {
+    clienteId?: string; anio?: string;
+  }) {
+    return this.portal.movimientosSemanales(req.usuario, query, 'ENTRADA_RECEPCION');
+  }
+
   @Get('entregas-semanales')
   @Header('Cache-Control', 'private, no-store')
   @Header('X-Content-Type-Options', 'nosniff')
   entregasSemanales(@Req() req: any, @Query() query: {
     clienteId?: string; anio?: string;
   }) {
-    return this.portal.entregasSemanales(req.usuario, query);
+    return this.portal.movimientosSemanales(req.usuario, query, 'SALIDA_ENTREGA');
   }
 
   @Get('resumen')

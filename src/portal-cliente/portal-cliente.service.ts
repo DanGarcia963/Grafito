@@ -119,7 +119,7 @@ export class PortalClienteService {
     return { id: persona.id_Persona, nombre: persona.nombre };
   }
 
-  async entregasSemanales(usuario: Usuario, params: { clienteId?: string; anio?: string }) {
+  async movimientosSemanales(usuario: Usuario, params: { clienteId?: string; anio?: string }, fuente: 'ENTRADA_RECEPCION' | 'SALIDA_ENTREGA') {
     const cliente = await this.clientePermitido(usuario, params.clienteId);
     const ahora = new Date();
     const referencia = semanaISODeFecha(fechaEnMexico(ahora));
@@ -143,21 +143,29 @@ export class PortalClienteService {
     ];
     const movimientos = await this.prisma.movimientos_inventario.findMany({
       where: {
-        tipo: 'SALIDA_ENTREGA',
-        OR: periodos.map(fecha => ({ fecha })),
+        tipo: fuente,
+        ...(fuente === 'SALIDA_ENTREGA' ? { OR: periodos.map(fecha => ({ fecha })) } : {}),
         lote: {
           propiedad: 'DE_CLIENTE',
           propietario_id: cliente.id,
           unidad: 'Kilogramos',
-          origen: 'PRODUCCION',
-          condicion: { in: ['REGENERADO', 'TERMINADO'] },
           producto: { nombre_Producto: { contains: 'ORSA VFG', mode: 'insensitive' } },
-          lote_produccion: { estado: 'FINALIZADO', estado_Calida: 'LIBERADO' },
+          ...(fuente === 'ENTRADA_RECEPCION' ? {
+            origen: 'RECEPCION',
+            recepcion: {
+              remitente_id: cliente.id, estado_recepcion: 'CONFIRMADA', estado_checklist: 'COMPLETADO',
+              OR: periodos.map(fecha_llegada => ({ fecha_llegada })),
+            },
+          } : {
+            origen: 'PRODUCCION',
+            condicion: { in: ['REGENERADO', 'TERMINADO'] },
+            lote_produccion: { estado: 'FINALIZADO', estado_Calida: 'LIBERADO' },
+          }),
         },
       },
       select: {
         id_Movi_Invent: true, fecha: true, cantidad: true,
-        lote: { select: { especificaciones: true } },
+        lote: { select: { especificaciones: true, recepcion: { select: { fecha_llegada: true } } } },
       },
     });
     const reversiones = movimientos.length
@@ -177,11 +185,12 @@ export class PortalClienteService {
       ...calcularEntregasSemanales(
         anio,
         movimientos.map(m => ({
-          id_Movi_Invent: m.id_Movi_Invent, fecha: m.fecha,
+          id_Movi_Invent: m.id_Movi_Invent,
+          fecha: fuente === 'ENTRADA_RECEPCION' ? m.lote.recepcion!.fecha_llegada : m.fecha,
           cantidad: m.cantidad, especificaciones: m.lote.especificaciones,
         })),
         revertidos,
-        ahora,
+        ahora, fuente,
       ),
     };
   }
