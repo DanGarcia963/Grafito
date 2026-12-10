@@ -144,19 +144,16 @@ export class PortalClienteService {
     const movimientos = await this.prisma.movimientos_inventario.findMany({
       where: {
         tipo: fuente,
-        ...(fuente === 'SALIDA_ENTREGA' ? { OR: periodos.map(fecha => ({ fecha })) } : {}),
+        OR: fuente === 'ENTRADA_RECEPCION' ? [
+          ...periodos.map(fecha_llegada => ({ lote: { recepcion: { fecha_llegada } } })),
+          ...periodos.map(fecha => ({ fecha, lote: { recepcion_id: null } })),
+        ] : periodos.map(fecha => ({ fecha })),
         lote: {
           propiedad: 'DE_CLIENTE',
           propietario_id: cliente.id,
           unidad: 'Kilogramos',
           producto: { nombre_Producto: { contains: 'ORSA VFG', mode: 'insensitive' } },
-          ...(fuente === 'ENTRADA_RECEPCION' ? {
-            origen: 'RECEPCION',
-            recepcion: {
-              remitente_id: cliente.id, estado_recepcion: 'CONFIRMADA', estado_checklist: 'COMPLETADO',
-              OR: periodos.map(fecha_llegada => ({ fecha_llegada })),
-            },
-          } : {
+          ...(fuente === 'SALIDA_ENTREGA' && {
             origen: 'PRODUCCION',
             condicion: { in: ['REGENERADO', 'TERMINADO'] },
             lote_produccion: { estado: 'FINALIZADO', estado_Calida: 'LIBERADO' },
@@ -186,7 +183,7 @@ export class PortalClienteService {
         anio,
         movimientos.map(m => ({
           id_Movi_Invent: m.id_Movi_Invent,
-          fecha: fuente === 'ENTRADA_RECEPCION' ? m.lote.recepcion!.fecha_llegada : m.fecha,
+          fecha: fuente === 'ENTRADA_RECEPCION' ? (m.lote.recepcion?.fecha_llegada ?? m.fecha) : m.fecha,
           cantidad: m.cantidad, especificaciones: m.lote.especificaciones,
         })),
         revertidos,

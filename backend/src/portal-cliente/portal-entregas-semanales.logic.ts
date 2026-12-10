@@ -140,7 +140,7 @@ export function calcularEntregasSemanales(
     acumuladoAnual: consolidar(acumuladoAnual),
     movimientosAnuales, fuente,
     nota: fuente === 'ENTRADA_RECEPCION'
-      ? 'Kilos recibidos con checklist completo, agrupados por fecha de llegada a UST en horario de Ciudad de México. Se excluyen reversiones, aperturas y ajustes.'
+      ? 'Kilos de entradas registradas, agrupados por fecha de llegada a UST o por fecha del movimiento cuando falta la recepción vinculada. Horario de Ciudad de México. Se excluyen reversiones, aperturas y ajustes.'
       : 'Solo salidas de entrega físicas registradas, no revertidas, de grafito regenerado de este cliente. La semana ISO inicia el lunes y termina el domingo en horario de Ciudad de México. Liberación de calidad, ajustes de salida y planeaciones de camiones no cuentan como entregas. Los años ISO pueden tener 52 o 53 semanas.',
   };
 }
