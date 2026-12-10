@@ -22,7 +22,7 @@ export type ResumenEntregasSemanales = {
   anterior: SemanaEntrega & { anio: number };
   acumuladoAnual: ResumenPrensas;
   movimientosAnuales: number;
-  fuente: 'SALIDA_ENTREGA';
+  fuente: 'SALIDA_ENTREGA' | 'ENTRADA_RECEPCION';
   nota: string;
 };
 
@@ -88,6 +88,7 @@ export function calcularEntregasSemanales(
   movimientos: MovimientoEntrega[],
   idsRevertidos: ReadonlySet<number> = new Set<number>(),
   ahora = new Date(),
+  fuente: ResumenEntregasSemanales['fuente'] = 'SALIDA_ENTREGA',
 ): ResumenEntregasSemanales {
   if (!Number.isSafeInteger(anio) || anio < 2000 || anio > 2100) throw new Error('Año inválido');
   const totalSemanas = totalSemanasISO(anio);
@@ -137,7 +138,9 @@ export function calcularEntregasSemanales(
     semanas: semanas.map(s => ({ ...s, ...consolidar(s) })),
     anterior: { ...anteriorBase, ...consolidar(anteriorBase) },
     acumuladoAnual: consolidar(acumuladoAnual),
-    movimientosAnuales, fuente: 'SALIDA_ENTREGA',
-    nota: 'Solo salidas de entrega físicas registradas, no revertidas, de grafito regenerado de este cliente. La semana ISO inicia el lunes y termina el domingo en horario de Ciudad de México. Liberación de calidad, ajustes de salida y planeaciones de camiones no cuentan como entregas. Los años ISO pueden tener 52 o 53 semanas.',
+    movimientosAnuales, fuente,
+    nota: fuente === 'ENTRADA_RECEPCION'
+      ? 'Kilos recibidos con checklist completo, agrupados por fecha de llegada a UST en horario de Ciudad de México. Se excluyen reversiones, aperturas y ajustes.'
+      : 'Solo salidas de entrega físicas registradas, no revertidas, de grafito regenerado de este cliente. La semana ISO inicia el lunes y termina el domingo en horario de Ciudad de México. Liberación de calidad, ajustes de salida y planeaciones de camiones no cuentan como entregas. Los años ISO pueden tener 52 o 53 semanas.',
   };
 }
