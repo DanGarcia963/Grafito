@@ -69,9 +69,12 @@ export class CalidadController {
     return { success: true, data: result };
   }
 
+  @Areas('produccion', 'calidad', 'operador_tanques')
   @Get('obtenerMuestras')
-  async obtenerMuestras() {
-    const result = await this.calidadService.obtenerTodasLasMuestras();
+  async obtenerMuestras(@Req() r: any) {
+    const result = await this.calidadService.obtenerTodasLasMuestras(
+      r.usuario.area === 'operador_tanques',
+    );
     return { success: true, data: result };
   }
 
@@ -251,6 +254,10 @@ export class CalidadController {
   iniciar(@Param('id', ParseIntPipe) id: number) { return this.calidadService.cambiarEtapaMuestra(id, 'INICIAR'); }
   @Areas('calidad') @Post(':id/reabrir')
   reabrir(@Param('id', ParseIntPipe) id: number) { return this.calidadService.cambiarEtapaMuestra(id, 'REABRIR'); }
-  @Areas('produccion') @Post(':id/segundo-ciclo')
-  segundoCiclo(@Param('id', ParseIntPipe) id: number) { return this.calidadService.solicitarSegundoCiclo(id); }
+  @Areas('produccion', 'operador_tanques') @Post(':id/segundo-ciclo')
+  async segundoCiclo(@Param('id', ParseIntPipe) id: number, @Req() r: any) {
+    if (r.usuario.area === 'operador_tanques' && !(await this.calidadService.esMuestraDeGrafito(id)))
+      throw new BadRequestException('El operador solo puede solicitar ciclos de muestras de Grafito.');
+    return this.calidadService.solicitarSegundoCiclo(id);
+  }
 }
