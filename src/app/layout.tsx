@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Image from "next/image";
 import "./globals.css";
 import { SocketProvider } from "@/context/SocketContext";
+import SessionRouteGate from "@/components/SessionRouteGate";
 
 export const metadata: Metadata = {
   title: "Sistema Planta - Tiempo Real",
@@ -30,7 +31,7 @@ export default function RootLayout({
               />
             </div>
           </div>
-          {children}
+          <SessionRouteGate>{children}</SessionRouteGate>
         </SocketProvider>
       </body>
     </html>
