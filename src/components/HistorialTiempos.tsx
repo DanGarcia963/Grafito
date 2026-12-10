@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { API_URL, apiFetch as fetch } from '@/utils/api';
+import { API_URL, apiFetch as fetch, sesionActual } from '@/utils/api';
 import { useSocket } from '@/context/SocketContext';
 export default function HistorialTiempos({ entidad, id, onClose }: { entidad: 'MUESTRA' | 'TANQUE'; id: number; onClose: () => void }) {
  const socket = useSocket();
@@ -23,7 +23,7 @@ export default function HistorialTiempos({ entidad, id, onClose }: { entidad: 'M
   <div className="bg-white text-slate-800 rounded-xl p-5 w-full max-w-5xl max-h-[90vh] overflow-auto">
    <div className="flex justify-between gap-3"><h2 className="font-bold">Historial {entidad} #{id}</h2><button type="button" onClick={onClose} className="border rounded px-3">Cerrar</button></div>
    {error && <p role="alert">{error}</p>}
-   <p className="text-xs my-3">Últimos 200 tramos y 500 eventos. Duraciones en minutos; etapas abiertas no se cuentan como terminadas. <a href="/trazabilidad" className="underline">Exportar historial completo de tramos</a></p>
+   <p className="text-xs my-3">Últimos 200 tramos y 500 eventos. Duraciones en minutos; etapas abiertas no se cuentan como terminadas. {sesionActual()?.area !== 'operador_tanques' && <a href="/trazabilidad" className="underline">Exportar historial completo de tramos</a>}</p>
    <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr>{['Ciclo','Etapa','Inicio','Fin','Minutos'].map(t=><th key={t} className="p-2 text-left">{t}</th>)}</tr></thead><tbody>{tramos.map(t=><tr key={t.id} className="border-t"><td className="p-2">{t.ciclo}</td><td>{t.etapa}</td><td>{fecha(t.inicio)}</td><td>{fecha(t.fin)}</td><td>{t.duracionSegundos == null ? 'En curso' : (t.duracionSegundos/60).toFixed(2)}</td></tr>)}</tbody></table></div>
    {!tramos.length && <p className="p-3">Sin tiempos registrados. No se reconstruyen horas históricas desconocidas.</p>}
    <h3 className="font-bold mt-5">Eventos</h3>{eventos.map(e=><div key={e.id} className="border-t py-2 text-xs break-words">{fecha(e.fecha)} · Ciclo {e.ciclo} · {e.accion}<p>{e.detalle}</p></div>)}
