@@ -7,7 +7,7 @@ import { BarChart3, CheckCircle2, ClipboardList, Droplets, Factory, FileCheck2, 
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { pedir, sesionActual } from '@/utils/api';
 import PortalGraficasGrafito, { type GraficasGrafito } from '@/components/PortalGraficasGrafito';
-import PortalEntregasSemanales from '@/components/PortalEntregasSemanales';
+import PortalMovimientosSemanales from '@/components/PortalMovimientosSemanales';
 import PortalPlanTransportes from '@/components/PortalPlanTransportes';
 import PortalEntregasReales from '@/components/PortalEntregasReales';
 
@@ -167,7 +167,8 @@ export default function PortalClientePage() {
           </div>
         </div>
         {reporte.graficas && <PortalGraficasGrafito graficas={reporte.graficas}/>}
-        <PortalEntregasSemanales key={reporte.cliente.id} clienteId={reporte.cliente.id} esProduccion={esProduccion}/>
+        <PortalMovimientosSemanales tipo="entradas" key={"entradas-" + reporte.cliente.id} clienteId={reporte.cliente.id} esProduccion={esProduccion}/>
+        <PortalMovimientosSemanales tipo="entregas" key={"entregas-" + reporte.cliente.id} clienteId={reporte.cliente.id} esProduccion={esProduccion}/>
         <PortalEntregasReales key={reporte.cliente.id} clienteId={reporte.cliente.id}/>
         <PortalPlanTransportes key={reporte.cliente.id} clienteId={reporte.cliente.id}/>
         <section className="rounded-2xl border border-[#e0e8e0] bg-white p-5 shadow-sm md:p-6">

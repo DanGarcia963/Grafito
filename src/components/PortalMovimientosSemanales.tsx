@@ -32,7 +32,7 @@ const fecha = (iso: string) => new Date(iso + 'T12:00:00').toLocaleDateString('e
   day: 'numeric', month: 'short',
 });
 
-function TotalesPrensas({ totales }: { totales: ResumenPrensas }) {
+function TotalesPrensas({ totales, etiqueta }: { totales: ResumenPrensas; etiqueta: string }) {
   return <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
     {PRENSAS.map(prensa => <div key={prensa} className="min-w-0 rounded-xl bg-[#f4f8f5] p-3">
       <div className="flex items-center gap-2 text-[11px] font-semibold text-slate-600">
@@ -42,15 +42,18 @@ function TotalesPrensas({ totales }: { totales: ResumenPrensas }) {
       <p className="mt-2 text-base font-bold tabular-nums text-[#173e35]">{fmt(totales[prensa])} kg</p>
     </div>)}
     <div className="min-w-0 rounded-xl bg-[#e8f5ed] p-3">
-      <p className="text-[11px] font-semibold text-[#176f5b]">Total entregado</p>
+      <p className="text-[11px] font-semibold text-[#176f5b]">{etiqueta}</p>
       <p className="mt-2 text-base font-bold tabular-nums text-[#173e35]">{fmt(totales.total)} kg</p>
     </div>
   </div>;
 }
 
-export default function PortalEntregasSemanales({ clienteId, esProduccion }: {
-  clienteId: number; esProduccion: boolean;
+export default function PortalMovimientosSemanales({ clienteId, esProduccion, tipo }: {
+  clienteId: number; esProduccion: boolean; tipo: 'entradas' | 'entregas';
 }) {
+  const entradas = tipo === 'entradas';
+  const titulo = entradas ? 'Entradas' : 'Entregas';
+  const etiqueta = entradas ? 'Total recibido' : 'Total entregado';
   const [anioElegido, setAnioElegido] = useState<number | null>(null);
   const [seleccion, setSeleccion] = useState<number | null>(null);
   const [datos, setDatos] = useState<RespuestaSemanal | null>(null);
@@ -64,7 +67,7 @@ export default function PortalEntregasSemanales({ clienteId, esProduccion }: {
     if (anioElegido != null) parametros.set('anio', String(anioElegido));
     setCargando(true);
     setError('');
-    void pedir('/api/portal-cliente/entregas-semanales?' + parametros.toString(), undefined, 'GET')
+    void pedir('/api/portal-cliente/' + tipo + '-semanales?' + parametros.toString(), undefined, 'GET')
       .then(res => {
         if (!activo) return;
         const info = res as RespuestaSemanal;
@@ -76,11 +79,11 @@ export default function PortalEntregasSemanales({ clienteId, esProduccion }: {
       .catch(e => {
         if (!activo) return;
         setDatos(null);
-        setError(e instanceof Error ? e.message : 'No se pudo consultar el historial de entregas.');
+        setError(e instanceof Error ? e.message : 'No se pudo consultar el historial de ' + tipo + '.');
       })
       .finally(() => { if (activo) setCargando(false); });
     return () => { activo = false; };
-  }, [anioElegido, clienteId, esProduccion]);
+  }, [anioElegido, clienteId, esProduccion, tipo]);
 
   const semanaElegida = useMemo(() => datos?.semanas.find(s => s.semana === seleccion), [datos, seleccion]);
   const anios = useMemo(() => {
@@ -89,19 +92,18 @@ export default function PortalEntregasSemanales({ clienteId, esProduccion }: {
   }, [datos?.anioActual]);
 
   return <section className="rounded-2xl border border-[#e0e8e0] bg-white p-5 shadow-sm md:p-6"
-    aria-labelledby="entregas-semana-titulo">
+    aria-labelledby={tipo + '-semana-titulo'}>
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div>
-        <h3 id="entregas-semana-titulo" className="flex items-center gap-2 text-lg font-bold text-[#173e35]">
-          <Truck size={21} className="text-[#13735c]"/> Resumen semanal de entregas por prensa
+        <h3 id={tipo + '-semana-titulo'} className="flex items-center gap-2 text-lg font-bold text-[#173e35]">
+          <Truck size={21} className="text-[#13735c]"/> Resumen semanal de {tipo} por prensa
         </h3>
         <p className="mt-1 max-w-3xl text-xs leading-5 text-slate-500">
-          Entregas efectivamente registradas en inventario. Semanas ISO de lunes a domingo, con fechas en Ciudad de México.
-          Se distinguen de las liberaciones acumuladas y de los camiones simulados.
+          {entradas ? 'Grafito recibido en UST por fecha de llegada.' : 'Grafito despachado desde UST por fecha de salida.'} Semanas de lunes a domingo en horario de Ciudad de México.
         </p>
       </div>
       <label className="text-xs font-semibold text-slate-600">
-        Año de las entregas
+        Año de las {tipo}
         <select value={anioElegido ?? datos?.anio ?? ''} disabled={!datos || cargando}
           onChange={e => { setAnioElegido(Number(e.target.value)); setSeleccion(null); }}
           className="mt-1 block min-w-[120px] rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-[#173e35]">
@@ -110,7 +112,7 @@ export default function PortalEntregasSemanales({ clienteId, esProduccion }: {
       </label>
     </div>
     {cargando && <p role="status" className="mt-5 flex items-center gap-2 text-sm text-slate-600">
-      <RefreshCw size={16} className="animate-spin"/> Consultando las entregas...
+      <RefreshCw size={16} className="animate-spin"/> Consultando las {tipo}...
     </p>}
     {error && <p role="alert" className="mt-5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}</p>}
     {datos && <>
@@ -127,7 +129,7 @@ export default function PortalEntregasSemanales({ clienteId, esProduccion }: {
           <p className="mb-3 text-xs text-slate-500">
             {fecha(datos.anterior.inicio)} – {fecha(datos.anterior.fin)} · Semana completa anterior a la actual
           </p>
-          <TotalesPrensas totales={datos.anterior}/>
+          <TotalesPrensas etiqueta={etiqueta} totales={datos.anterior}/>
           {datos.anterior.sinIdentificar > 0 && <p className="mt-2 text-xs text-amber-700">
             {fmt(datos.anterior.sinIdentificar)} kg sin prensa identificada.
           </p>}
@@ -144,9 +146,9 @@ export default function PortalEntregasSemanales({ clienteId, esProduccion }: {
           <p className="mb-3 text-xs text-slate-500">
             Del {fecha(datos.semanas[0].inicio)} al {fecha(datos.semanas[datos.semanas.length - 1].fin)}
           </p>
-          <TotalesPrensas totales={datos.acumuladoAnual}/>
+          <TotalesPrensas etiqueta={etiqueta} totales={datos.acumuladoAnual}/>
           <p className="mt-3 text-[11px] leading-5 text-slate-500">
-            {datos.movimientosAnuales} movimiento(s) de entrega válida.
+            {datos.movimientosAnuales} movimiento(s) de {tipo}.
             {datos.acumuladoAnual.sinIdentificar > 0 &&
               ' ' + fmt(datos.acumuladoAnual.sinIdentificar) + ' kg sin prensa identificada.'}
           </p>
@@ -156,10 +158,10 @@ export default function PortalEntregasSemanales({ clienteId, esProduccion }: {
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h4 className="flex items-center gap-2 text-sm font-bold text-[#173e35]">
-              <ChartColumn size={17} className="text-[#176f5b]"/> Entregas semana a semana · {datos.anio}
+              <ChartColumn size={17} className="text-[#176f5b]"/> {titulo} semana a semana · {datos.anio}
             </h4>
             <p className="mt-1 text-xs text-slate-500">
-              Se muestran todas las semanas, incluso las que no tienen entregas.
+              Se muestran todas las semanas, incluso las que no tienen {tipo}.
               Desliza horizontalmente para consultar el año completo.
             </p>
           </div>
@@ -187,7 +189,7 @@ export default function PortalEntregasSemanales({ clienteId, esProduccion }: {
                 <Tooltip labelFormatter={(_, items) => {
                     const fila = items?.[0]?.payload as SemanaEntrega | undefined;
                     return fila ? 'Semana ' + fila.etiqueta + ' · ' +
-                      fecha(fila.inicio) + ' – ' + fecha(fila.fin) : 'Entregas';
+                      fecha(fila.inicio) + ' – ' + fecha(fila.fin) : titulo;
                   }}
                   formatter={(v, name) => [fmt(Number(v)) + ' kg', name]}/>
                 <Legend verticalAlign="top" height={35} wrapperStyle={{ fontSize: 11 }}/>
@@ -208,15 +210,14 @@ export default function PortalEntregasSemanales({ clienteId, esProduccion }: {
               {fecha(semanaElegida.inicio)} – {fecha(semanaElegida.fin)}
             </span>
           </div>
-          <TotalesPrensas totales={semanaElegida}/>
+          <TotalesPrensas etiqueta={etiqueta} totales={semanaElegida}/>
           {semanaElegida.sinIdentificar > 0 && <p className="mt-2 text-xs text-amber-700">
             {fmt(semanaElegida.sinIdentificar)} kg sin clasificación por prensa.
           </p>}
         </div>}
         {datos.movimientosAnuales === 0 && <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">
-          No hay entregas de grafito regenerado acreditadas en los movimientos del año {datos.anio}.
-          Esto no significa que no hayan ocurrido físicamente: aún podrían faltar registros de Logística.
-          No se consideran como entregas los ajustes administrativos del inventario histórico.
+          {entradas ? 'Sin entradas de grafito con recepción confirmada y checklist completo en ' :
+            'Sin entregas de grafito regenerado acreditadas en '} {datos.anio}.
         </div>}
       </div>
       <p className="mt-4 flex items-start gap-2 text-[11px] leading-5 text-slate-500">
