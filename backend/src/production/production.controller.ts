@@ -20,8 +20,15 @@ import { ProductionService } from './production.service';
 export class ProductionController {
   constructor(private readonly productionService: ProductionService) {}
 
-  @Areas('produccion', 'calidad', 'ventas') @Get('catalogos') catalogos() {
-    return this.productionService.catalogos();
+  @Areas('produccion', 'calidad', 'ventas', 'operador_tanques')
+  @Get('catalogos')
+  async catalogos(@Req() r: any) {
+    const catalogos = await this.productionService.catalogos();
+    // El operador solo necesita ubicaciones de descarga y configuración de PT.
+    // No exponer el catálogo completo de personas, clientes ni remitentes.
+    if (r.usuario.area === 'operador_tanques')
+      return { success: true, ubicaciones: catalogos.ubicaciones, productos: catalogos.productos };
+    return catalogos;
   }
   @Areas('produccion') @Get('existencias') stock(@Query('ovId') ovId?: string) {
     return this.productionService.stock(ovId);
@@ -56,8 +63,9 @@ export class ProductionController {
   ) {
     return this.productionService.crearOrden(b, r.usuario);
   }
-  @Areas('produccion') @Get('lotes-pendientes') lotesPendientes() {
-    return this.productionService.lotesPendientes();
+  @Areas('produccion', 'operador_tanques')
+  @Get('lotes-pendientes') lotesPendientes(@Req() r: any) {
+    return this.productionService.lotesPendientes(r.usuario.area === 'operador_tanques');
   }
   @Areas('produccion') @Post('lotes/pendiente') lotePendiente(
     @Body() b: any,
@@ -72,14 +80,17 @@ export class ProductionController {
   ) {
     return this.productionService.vincularLoteOrden(id, b, r.usuario);
   }
-  @Areas('produccion') @Post('lotes') iniciar(@Body() b: any, @Req() r: any) {
+  @Areas('produccion', 'operador_tanques') @Post('lotes') iniciar(@Body() b: any, @Req() r: any) {
     return this.productionService.iniciarLote(b, r.usuario);
   }
-  @Areas('produccion') @Post('lotes/:id/descargar') descargar(
+  @Areas('produccion', 'operador_tanques')
+  @Post('lotes/:id/descargar')
+  async descargar(
     @Param('id', ParseIntPipe) id: number,
     @Body() b: any,
     @Req() r: any,
   ) {
+    await this.productionService.exigirAlcanceTanques(r.usuario, 'LP', id);
     return this.productionService.descargar(id, b, r.usuario);
   }
   @Areas('produccion') @Post('ubicaciones') ubicacion(@Body() b: any) {
@@ -118,21 +129,30 @@ export class ProductionController {
   ) {
     return this.productionService.cerrarOrden(id, b, r.usuario);
   }
+  @Areas('produccion', 'calidad', 'operador_tanques')
   @Get('test')
   async test() {
     return this.productionService.obtenerTodasLasOrdenesGrafito();
   }
 
+  @Areas('produccion', 'calidad', 'operador_tanques')
   @Get('tanques')
-  async getTanques(@Query('tipo') tipo: string) {
-    return this.productionService.tanquesAreaProduccion(tipo);
+  async getTanques(@Query('tipo') tipo: string, @Req() r: any) {
+    // Ignorar el tipo enviado por el navegador para el operador restringido.
+    return this.productionService.tanquesAreaProduccion(
+      r.usuario.area === 'operador_tanques' ? 'GRAFITO' : tipo,
+    );
   }
 
-  @Areas('produccion')
+  @Areas('produccion', 'operador_tanques')
   @Put('actualizar')
   async actualizar(
     @Body() body: { idLoteProduccion: number; tanqueId: number | null },
+    @Req() r: any,
   ) {
+    await this.productionService.exigirAlcanceTanques(r.usuario, 'LP', body.idLoteProduccion);
+    if (body.tanqueId != null)
+      await this.productionService.exigirAlcanceTanques(r.usuario, 'TANQUE', body.tanqueId);
     const result = await this.productionService.actualizarTanque(body);
 
     return {
@@ -141,7 +161,7 @@ export class ProductionController {
     };
   }
 
-  @Areas('produccion')
+  @Areas('produccion', 'operador_tanques')
   @Put('actualizarEstatusTanque')
   async actualizarEstatusTanque(
     @Body()
@@ -151,7 +171,9 @@ export class ProductionController {
       categoria_Muestra?: string;
       idVentaOrigen?: number;
     },
+    @Req() r: any,
   ) {
+    await this.productionService.exigirAlcanceTanques(r.usuario, 'TANQUE', body.tanqueId);
     const result = await this.productionService.actualizarEstatusTanque(body);
 
     return {
@@ -160,11 +182,14 @@ export class ProductionController {
     };
   }
 
-  // NUEVO ENDPOINT
+  // La bitácora operativa no concede acceso a inventario ni a otras líneas.
+  @Areas('produccion', 'calidad', 'operador_tanques')
   @Post('guardarBitacora')
   async guardarBitacora(
     @Body() body: { idLoteProduccion: number; registro: any },
+    @Req() r: any,
   ) {
+    await this.productionService.exigirAlcanceTanques(r.usuario, 'LP', body.idLoteProduccion);
     const result = await this.productionService.agregarRegistroBitacora(body);
 
     return {
