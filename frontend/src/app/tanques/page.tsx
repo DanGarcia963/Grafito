@@ -264,7 +264,7 @@ export default function TanquesPage() {
   useEffect(() => {
     const u = sesionActual();
     setUser(u);
-    if (!u) {
+    if (!u || !['produccion', 'operador_tanques', 'calidad'].includes(u.area)) {
       window.location.assign("/");
       return;
     }
@@ -305,7 +305,9 @@ export default function TanquesPage() {
   const lotes = ordenes.flatMap((o) =>
       o.lotes_produccion.map((l: any) => ({ ...l, orden: o })),
     ),
-    produccion = user?.area === "produccion";
+    produccion = user?.area === "produccion",
+    operadorTanques = user?.area === "operador_tanques",
+    operacionTanques = produccion || operadorTanques;
   const libres = tanques.filter(
     (t) =>
       t.status === "OPERATIVO" &&
@@ -409,10 +411,10 @@ export default function TanquesPage() {
           <Link className={boton} href="/">
             Inicio
           </Link>
-          <Link className={boton} href="/portal-cliente">
+          {produccion && <Link className={boton} href="/portal-cliente">
             Dashboard de cliente
-          </Link>
-          {!produccion && (
+          </Link>}
+          {!operacionTanques && (
             <Link className={boton} href="/calidad">
               Calidad
             </Link>
@@ -443,8 +445,9 @@ export default function TanquesPage() {
           ["inventario", "Existencias"],
           ["bitacora", "Bitácora"],
         ]
-          .filter(([key]) =>
-            ["inventario", "asignaciones"].includes(String(key))
+          .filter(([key]) => operadorTanques
+            ? ["tanques", "ordenes", "muestras"].includes(String(key))
+            : ["inventario", "asignaciones"].includes(String(key))
               ? produccion
               : true,
           )
@@ -508,7 +511,7 @@ export default function TanquesPage() {
                           {t.unidad_capacidad}
                         </p>
                         <p>Calidad: {l.estado_Calida}</p>
-                        {produccion && (
+                        {operacionTanques && (
                           <div className="flex flex-wrap gap-2 mt-4">
                             <button
                               className={boton}
@@ -671,7 +674,7 @@ export default function TanquesPage() {
                           Cerrar OP
                         </button>
                       )}
-                    {produccion &&
+                    {operacionTanques &&
                       ["PLANIFICADA", "EN_PROCESO"].includes(o.estado_Plan) && (
                         <button
                           className={boton}
@@ -910,7 +913,7 @@ export default function TanquesPage() {
           {tab === "muestras" && (
             <section className="space-y-3">
               <p>
-                {produccion
+                {operacionTanques
                   ? "Seguimiento de las muestras asociadas a los lotes de Grafito. El análisis y el dictamen los realiza Calidad."
                   : <>La recepción, los análisis y el dictamen se registran en{" "}
                     <Link href="/calidad" className="underline text-cyan-300">Calidad</Link>.</>}
@@ -979,7 +982,7 @@ export default function TanquesPage() {
                   </button>
                   {m.estado_Muestra === "RECHAZADO" &&
                     m.categoria_Muestra === "MUESTRA_AJUSTADO" &&
-                    user?.area === "produccion" &&
+                    operacionTanques &&
                     Number(m.tiempoActual?.ciclo ?? 1) === 1 && (
                       <button
                         className={boton}
