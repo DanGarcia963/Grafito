@@ -1,0 +1,33 @@
+'use client';
+
+import { useEffect, useState, type ReactNode } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
+import { sesionActual } from '@/utils/api';
+
+/**
+ * UX guard only; all authorization remains enforced by NestJS @Areas.
+ * El operador de tanques no puede recorrer páginas de otro módulo desde URL.
+ */
+export default function SessionRouteGate({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const [permitido, setPermitido] = useState(false);
+
+  useEffect(() => {
+    const verificarRuta = () => {
+      const esOperador = sesionActual()?.area === 'operador_tanques';
+      const puedeVer = !esOperador || pathname === '/tanques' || pathname === '/';
+      setPermitido(puedeVer);
+      if (!puedeVer) router.replace('/tanques');
+    };
+    verificarRuta();
+    window.addEventListener('sesion-cambiada', verificarRuta);
+    window.addEventListener('storage', verificarRuta);
+    return () => {
+      window.removeEventListener('sesion-cambiada', verificarRuta);
+      window.removeEventListener('storage', verificarRuta);
+    };
+  }, [pathname, router]);
+
+  return permitido ? <>{children}</> : null;
+}
