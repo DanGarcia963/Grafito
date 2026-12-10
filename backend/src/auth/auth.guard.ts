@@ -12,6 +12,8 @@ export class AuthGuard implements CanActivate {
   // Los usuarios externos solo pueden invocar endpoints que los autoricen de manera explícita.
   // Evita que un endpoint interno protegido pero sin @Areas exponga datos al portal.
   if(req.usuario.area==='cliente' && (!areas || !areas.includes('cliente')))throw new ForbiddenException('Acceso exclusivo para personal interno.');
+  // El operador de tanques nunca hereda endpoints internos sin autorización explícita.
+  if(req.usuario.area==='operador_tanques' && (!areas || !areas.includes('operador_tanques')))throw new ForbiddenException('El operador de tanques no tiene acceso a este módulo.');
   if(areas&&!areas.includes(req.usuario.area))throw new ForbiddenException('Tu área no tiene acceso a esta operación.');
   return true;
  }
