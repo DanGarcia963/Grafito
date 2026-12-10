@@ -21,6 +21,7 @@ import {
   BadRequestException,
   ConflictException,
   NotFoundException,
+  ForbiddenException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 import {
@@ -62,6 +63,35 @@ export class ProductionService {
     private readonly tiempos: TrazabilidadService,
     private readonly eventos: EventsGateway,
   ) {}
+
+  /**
+   * La interfaz NO es una barrera de autorización: cada operación que el
+   * operador de tanques puede efectuar comprueba además su línea Grafito.
+   * El responsable general mantiene todos sus permisos existentes.
+   */
+  async exigirAlcanceTanques(
+    usuario: Usuario,
+    recurso: 'TANQUE' | 'LP',
+    id: number,
+  ) {
+    if (usuario.area !== 'operador_tanques') return;
+    if (!Number.isSafeInteger(Number(id)) || Number(id) <= 0)
+      throw new ForbiddenException('Recurso de tanques inválido.');
+    const disponible = recurso === 'TANQUE'
+      ? await this.prisma.equipos_tanques.count({
+          where: { id_Equipos_Tanques: Number(id), tipo: 'GRAFITO' },
+        })
+      : await this.prisma.lotes_produccion.count({
+          where: {
+            id_Lote_Produccion: Number(id),
+            ordenes_produccion: { is: {
+              linea_Produccion: { equals: 'GRAFITO', mode: 'insensitive' },
+            } },
+          },
+        });
+    if (!disponible)
+      throw new ForbiddenException('El operador solo puede gestionar tanques y lotes de la línea Grafito.');
+  }
 
   async obtenerTodasLasOrdenesGrafito() {
     const result = await this.prisma.ordenes_produccion.findMany({
@@ -1278,9 +1308,16 @@ export class ProductionService {
       ),
     };
   }
-  async lotesPendientes() {
+  async lotesPendientes(soloGrafito = false) {
     const data = await this.prisma.lotes_produccion.findMany({
-      where: { estado: 'PENDIENTE' },
+      where: {
+        estado: 'PENDIENTE',
+        ...(soloGrafito ? {
+          ordenes_produccion: { is: {
+            linea_Produccion: { equals: 'GRAFITO', mode: 'insensitive' as const },
+          } },
+        } : {}),
+      },
       include: {
         ordenes_produccion: {
           select: {
