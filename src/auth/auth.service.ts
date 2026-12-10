@@ -1,6 +1,6 @@
 import { Injectable, UnauthorizedException, ServiceUnavailableException } from '@nestjs/common';
 import { randomBytes, scryptSync, timingSafeEqual } from 'crypto';
-export type Area = 'produccion' | 'calidad' | 'id' | 'ventas' | 'crm_admin' | 'seguridad' | 'costos' | 'logistica' | 'almacen' | 'contaduria' | 'cliente';
+export type Area = 'produccion' | 'operador_tanques' | 'calidad' | 'id' | 'ventas' | 'crm_admin' | 'seguridad' | 'costos' | 'logistica' | 'almacen' | 'contaduria' | 'cliente';
 export type Usuario = { usuario: string; area: Area; personaId: number; expira: number };
 @Injectable()
 export class AuthService {
@@ -21,7 +21,7 @@ export class AuthService {
   intento.n++;this.intentos.set(clave,intento);
   const cuenta=cuentas.find(c=>c.usuario===String(body?.usuario??'').trim() && Array.isArray(c.areas) && c.areas.includes(body?.area) &&
     (body?.area !== 'cliente' || (c.areas.length === 1 && c.areas[0] === 'cliente')));
-  if(!cuenta || typeof body?.password!=='string' || body.password.length>256 || !['calidad','id','ventas','crm_admin','produccion','seguridad','costos','logistica','almacen','contaduria','cliente'].includes(body?.area))throw new UnauthorizedException('Usuario, área o contraseña incorrectos.');
+  if(!cuenta || typeof body?.password!=='string' || body.password.length>256 || !['calidad','id','ventas','crm_admin','produccion','operador_tanques','seguridad','costos','logistica','almacen','contaduria','cliente'].includes(body?.area))throw new UnauthorizedException('Usuario, área o contraseña incorrectos.');
   const esperado=Buffer.from(String(cuenta.hash),'hex');
   const actual=scryptSync(body.password,String(cuenta.salt),64);
   if(esperado.length!==actual.length || !timingSafeEqual(actual,esperado))throw new UnauthorizedException('Usuario, área o contraseña incorrectos.');
