@@ -1,4 +1,4 @@
-import { Injectable, BadRequestException } from '@nestjs/common';
+import { Injectable, BadRequestException, ForbiddenException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma.service';
 
@@ -14,6 +14,28 @@ export class TrazabilidadService {
     if (!Number.isSafeInteger(id) || id <= 0) throw new BadRequestException('ID inválido');
     return id;
   }
+  async validarHistorialOperadorGrafito(entidad: string | undefined, id: string | undefined, loteId?: string) {
+    // El operador no puede ejecutar búsquedas globales ni exportaciones.
+    if (loteId || !id || !entidad || !['MUESTRA', 'TANQUE'].includes(entidad))
+      throw new ForbiddenException('Consulta el historial de un tanque o muestra de Grafito desde su pantalla.');
+    const clave = this.id(id);
+    const count = entidad === 'TANQUE'
+      ? await this.prisma.equipos_tanques.count({
+          where: { id_Equipos_Tanques: clave, tipo: 'GRAFITO' },
+        })
+      : await this.prisma.muestras.count({
+          where: {
+            id_Muestra: clave, area_Muestra: 'CALIDAD',
+            lotes_produccion: { is: {
+              ordenes_produccion: { is: {
+                linea_Produccion: { equals: 'GRAFITO', mode: 'insensitive' },
+              } },
+            } },
+          },
+        });
+    if (!count) throw new ForbiddenException('Historial fuera de la línea Grafito.');
+  }
+
   async evento(tx: Tx, ctx: ContextoTiempo, ciclo: number, accion: string, detalle?: unknown) {
     return tx.proceso_eventos.create({ data: { ...ctx, ciclo, accion, fecha: new Date(), detalle: detalle == null ? null : JSON.stringify(detalle) } });
   }
