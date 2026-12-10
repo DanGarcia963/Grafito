@@ -256,10 +256,33 @@ export class CalidadService {
     }
   }
 
-  async obtenerTodasLasMuestras() {
+  async esMuestraDeGrafito(muestraId: number) {
+    if (!Number.isSafeInteger(muestraId) || muestraId <= 0) return false;
+    return (await this.prisma.muestras.count({
+      where: {
+        id_Muestra: muestraId, area_Muestra: 'CALIDAD',
+        lotes_produccion: { is: {
+          ordenes_produccion: { is: {
+            linea_Produccion: { equals: 'GRAFITO', mode: 'insensitive' },
+          } },
+        } },
+      },
+    })) > 0;
+  }
+
+  async obtenerTodasLasMuestras(soloGrafito = false) {
     try {
       const muestras = await this.prisma.muestras.findMany({
-        where: { area_Muestra: 'CALIDAD' },
+        where: {
+          area_Muestra: 'CALIDAD',
+          ...(soloGrafito ? {
+            lotes_produccion: { is: {
+              ordenes_produccion: { is: {
+                linea_Produccion: { equals: 'GRAFITO', mode: 'insensitive' as const },
+              } },
+            } },
+          } : {}),
+        },
         include: {
           personas_muestras_cliente_idTopersonas: {
             select: {
