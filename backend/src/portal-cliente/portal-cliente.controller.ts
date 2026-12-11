@@ -33,6 +33,12 @@ export class PortalClienteController {
     return this.portal.movimientosSemanales(req.usuario, query, 'SALIDA_ENTREGA');
   }
 
+  @Get('transportes')
+  @Header('Cache-Control', 'private, no-store')
+  transportes(@Req() req: any, @Query('clienteId') clienteId?: string) {
+    return this.portal.transportes(req.usuario, clienteId);
+  }
+
   @Get('resumen')
   @Header('Cache-Control', 'private, no-store')
   @Header('X-Content-Type-Options', 'nosniff')

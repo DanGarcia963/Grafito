@@ -56,7 +56,7 @@ export default function PortalEntregasReales({clienteId}:{clienteId:number}){
           <Truck size={21} className="text-[#13735c]"/> Entregas reales y comprobantes
         </h3>
         <p className="mt-1 text-xs leading-5 text-slate-500">
-          Viajes registrados desde Logística. Estos movimientos no deben confundirse con la simulación visual de transportes.
+          Consulta los despachos y sus comprobantes de recepción.
         </p>
       </div>
       <button type="button" onClick={()=>void cargar()}

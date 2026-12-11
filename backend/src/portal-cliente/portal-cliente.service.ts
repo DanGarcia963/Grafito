@@ -192,6 +192,31 @@ export class PortalClienteService {
     };
   }
 
+  async transportes(usuario: Usuario, clienteId?: string) {
+    const cliente = await this.clientePermitido(usuario, clienteId);
+    const entregas = await this.prisma.$queryRaw<Array<{
+      viaje_id: number; viaje: string; estado: string; fecha: Date | null;
+      tipo: string; placa: string; capacidad: number; entrega: string;
+      orden: string; destino: string; estado_entrega: string; contenedores: number; kg: number;
+    }>>`
+      SELECT v.id AS viaje_id, v.folio AS viaje, v.estado,
+             v.fecha_programada AS fecha, t.tipo, t.placa, t.capacidad_contenedores AS capacidad,
+             e.folio AS entrega, ov.folio AS orden, e.destino, e.estado_entrega,
+             COUNT(ec.id)::int AS contenedores, COALESCE(SUM(ec.cantidad_kg), 0)::float8 AS kg
+      FROM entregas_logistica e
+      JOIN crm_ordenes_venta ov ON ov.id = e.orden_venta_id
+      JOIN viajes_logistica v ON v.id = e.viaje_id
+      JOIN vehiculos_logistica t ON t.id = v.vehiculo_id
+      LEFT JOIN entrega_materiales d ON d.entrega_id = e."id_Entrega"
+      LEFT JOIN entrega_contenedores ec ON ec.entrega_material_id = d.id
+      WHERE ov.persona_id = ${cliente.id}
+        AND e.estado_entrega <> 'CANCELADA' AND v.estado <> 'CANCELADO'
+      GROUP BY v.id, t.id, e."id_Entrega", ov.id
+      ORDER BY v.id DESC, e."id_Entrega"
+    `;
+    return { success: true, entregas };
+  }
+
   async resumen(usuario: Usuario, params: { clienteId?: string; desde?: string; hasta?: string }) {
     const cliente = await this.clientePermitido(usuario, params.clienteId);
     const desde = fechaLocalISO(params.desde, 'desde');
