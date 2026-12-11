@@ -1,51 +1,21 @@
 'use client';
-
-import { useEffect, useMemo, useState } from 'react';
-import { Info, Minus, Package, Plus, Trash2, Truck } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Truck } from 'lucide-react';
+import { pedir } from '@/utils/api';
 
 type TipoTransporte = 'TORTON' | 'TRAILER';
-type Vehiculo = { id: string; tipo: TipoTransporte; contenedores: number };
-
-const CAPACIDAD: Record<TipoTransporte, number> = {
-  TORTON: 12,
-  TRAILER: 22,
+const ETIQUETAS = { TORTON: 'Tortón', TRAILER: 'Tráiler' };
+type Entrega = {
+  viaje_id: number; viaje: string; estado: string; fecha: string | null;
+  tipo: TipoTransporte; placa: string; capacidad: number; entrega: string;
+  orden: string; destino: string; estado_entrega: string; contenedores: number; kg: number;
 };
-const ETIQUETAS: Record<TipoTransporte, string> = {
-  TORTON: 'Tortón',
-  TRAILER: 'Tráiler',
-};
-const MAX_VEHICULOS = 40;
-const STORAGE_VERSION = 'grafito:portal-cliente:transporte-visual:v1';
+const kilos = new Intl.NumberFormat('es-MX', { maximumFractionDigits: 4 });
+const fecha = new Intl.DateTimeFormat('es-MX', { dateStyle: 'medium', timeZone: 'America/Mexico_City' });
 
-function enteroEnRango(valor: unknown, maximo: number): number {
-  const numero = Number(valor);
-  return Number.isFinite(numero) ? Math.min(maximo, Math.max(0, Math.trunc(numero))) : 0;
-}
-
-function validarVehiculos(datos: unknown): Vehiculo[] {
-  if (!Array.isArray(datos)) return [];
-  const ids = new Set<string>();
-  const resultado: Vehiculo[] = [];
-  for (const registro of datos.slice(0, MAX_VEHICULOS)) {
-    if (!registro || typeof registro !== 'object' || Array.isArray(registro)) continue;
-    const item = registro as Record<string, unknown>;
-    if (item.tipo !== 'TORTON' && item.tipo !== 'TRAILER') continue;
-    const id = typeof item.id === 'string' && item.id.length <= 120 ? item.id : '';
-    if (!id || ids.has(id)) continue;
-    ids.add(id);
-    resultado.push({
-      id,
-      tipo: item.tipo,
-      contenedores: enteroEnRango(item.contenedores, CAPACIDAD[item.tipo]),
-    });
-  }
-  return resultado;
-}
-
-function CamionVisual({ tipo, contenedores }: { tipo: TipoTransporte; contenedores: number }) {
+function CamionVisual({ tipo, contenedores, capacidad }: { tipo: TipoTransporte; contenedores: number; capacidad: number }) {
   const esTrailer = tipo === 'TRAILER';
-  const capacidad = CAPACIDAD[tipo];
-  const columnas = capacidad / 2;
+  const columnas = Math.max(1, Math.ceil(capacidad / 2));
   const cajaX = esTrailer ? 24 : 64;
   const cajaY = 56;
   const cajaAncho = esTrailer ? 464 : 366;
@@ -55,7 +25,7 @@ function CamionVisual({ tipo, contenedores }: { tipo: TipoTransporte; contenedor
   const margen = 9;
   const anchoContenedor = (cajaAncho - margen * 2 - (columnas - 1) * separacion) / columnas;
   const altoContenedor = (cajaAlto - margen * 2 - separacion) / 2;
-  const cargados = enteroEnRango(contenedores, capacidad);
+  const cargados = Math.min(contenedores, capacidad);
   const color = esTrailer ? '#0f766e' : '#2563eb';
 
   return <svg className="w-full max-w-[650px]" viewBox="0 0 680 244"
@@ -108,189 +78,67 @@ function CamionVisual({ tipo, contenedores }: { tipo: TipoTransporte; contenedor
   </svg>;
 }
 
-function TarjetaTransporte({ vehiculo, ordinal, cambiar, eliminar }: {
-  vehiculo: Vehiculo;
-  ordinal: number;
-  cambiar: (id: string, contenedores: number) => void;
-  eliminar: (id: string) => void;
-}) {
-  const capacidad = CAPACIDAD[vehiculo.tipo];
-  const porcentaje = vehiculo.contenedores / capacidad * 100;
-  const libres = capacidad - vehiculo.contenedores;
-  return <article className="min-w-0 rounded-2xl border border-[#e1e9e2] bg-[#fbfdfb] p-4 sm:p-5">
-    <div className="flex items-start justify-between gap-2">
-      <div className="flex items-center gap-3">
-        <span className={'rounded-xl p-2.5 ' +
-          (vehiculo.tipo === 'TORTON' ? 'bg-blue-50 text-blue-700' : 'bg-teal-50 text-teal-800')}>
-          <Truck size={23} strokeWidth={1.8}/>
-        </span>
-        <div>
-          <h4 className="font-bold text-[#173e35]">{ETIQUETAS[vehiculo.tipo]} {ordinal}</h4>
-          <p className="mt-0.5 text-xs text-slate-500">Capacidad máxima: {capacidad} contenedores</p>
-        </div>
-      </div>
-      <button type="button" onClick={() => eliminar(vehiculo.id)}
-        aria-label={'Eliminar ' + ETIQUETAS[vehiculo.tipo] + ' ' + ordinal}
-        title="Eliminar este vehículo"
-        className="rounded-lg p-2 text-slate-400 transition-colors hover:bg-red-50 hover:text-red-700 focus-visible:outline-2 focus-visible:outline-red-600">
-        <Trash2 size={17}/>
-      </button>
-    </div>
-
-    <div className="mt-2 flex justify-center"><CamionVisual tipo={vehiculo.tipo} contenedores={vehiculo.contenedores}/></div>
-
-    <div className="mt-1 flex flex-wrap items-end justify-between gap-3">
-      <div>
-        <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500">Carga planeada</p>
-        <p className="mt-1 text-xl font-bold tabular-nums text-[#173e35]">
-          {vehiculo.contenedores}<span className="mx-1 text-sm font-normal text-slate-400">/</span>{capacidad}
-          <span className="ml-2 text-xs font-normal text-slate-500">contenedores</span>
-        </p>
-        <p className="mt-1 text-xs text-slate-500">
-          {libres === 0 ? 'Capacidad completa' : libres + ' espacio(s) disponibles'}
-        </p>
-      </div>
-      <div className="flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1">
-        <button type="button" disabled={vehiculo.contenedores === 0}
-          onClick={() => cambiar(vehiculo.id, vehiculo.contenedores - 1)}
-          aria-label={'Quitar un contenedor de ' + ETIQUETAS[vehiculo.tipo] + ' ' + ordinal}
-          className="flex h-9 w-9 items-center justify-center rounded-lg text-[#173e35] hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-35">
-          <Minus size={17}/>
-        </button>
-        <input type="number" min={0} max={capacidad} step={1}
-          value={vehiculo.contenedores} onChange={e => cambiar(vehiculo.id, Number(e.target.value))}
-          aria-label={'Número de contenedores de ' + ETIQUETAS[vehiculo.tipo] + ' ' + ordinal}
-          className="w-14 rounded-md border border-slate-200 bg-white px-1 py-2 text-center text-sm font-semibold tabular-nums text-[#173e35] focus:border-emerald-700 focus:outline-none"/>
-        <button type="button" disabled={vehiculo.contenedores >= capacidad}
-          onClick={() => cambiar(vehiculo.id, vehiculo.contenedores + 1)}
-          aria-label={'Agregar un contenedor a ' + ETIQUETAS[vehiculo.tipo] + ' ' + ordinal}
-          className="flex h-9 w-9 items-center justify-center rounded-lg text-[#173e35] hover:bg-emerald-50 disabled:cursor-not-allowed disabled:opacity-35">
-          <Plus size={17}/>
-        </button>
-      </div>
-    </div>
-    <div className="mt-4 h-2.5 overflow-hidden rounded-full bg-slate-200" role="progressbar"
-      aria-label={'Ocupación de ' + ETIQUETAS[vehiculo.tipo] + ' ' + ordinal}
-      aria-valuemin={0} aria-valuemax={capacidad} aria-valuenow={vehiculo.contenedores}>
-      <div className={'h-full rounded-full transition-all duration-300 ' +
-        (vehiculo.tipo === 'TORTON' ? 'bg-blue-600' : 'bg-teal-600')}
-        style={{ width: porcentaje + '%' }}/>
-    </div>
-    <p className="mt-1 text-right text-[11px] font-semibold tabular-nums text-slate-500">
-      {Math.round(porcentaje)} % de ocupación
-    </p>
+function TarjetaViaje({ entregas }: { entregas: Entrega[] }) {
+  const viaje = entregas[0];
+  const contenedores = entregas.reduce((total, e) => total + e.contenedores, 0);
+  const kg = entregas.reduce((total, e) => total + e.kg, 0);
+  return <article className="min-w-0 rounded-xl border border-slate-200 p-4">
+    <h4 className="font-bold text-[#173e35]">{ETIQUETAS[viaje.tipo]} · {viaje.placa}</h4>
+    <p className="break-all text-xs text-slate-600">{viaje.viaje}</p>
+    <p className="mt-1 text-sm">{viaje.estado} · {viaje.fecha ? fecha.format(new Date(viaje.fecha)) : 'Fecha por definir'}</p>
+    <CamionVisual tipo={viaje.tipo} capacidad={viaje.capacidad} contenedores={contenedores}/>
+    <p className="text-sm font-semibold text-[#173e35]">{contenedores} contenedores del cliente · {kilos.format(kg)} kg asignados</p>
+    <p className="text-xs text-slate-500">Capacidad del vehículo: {viaje.capacidad} contenedores</p>
+    <ul className="mt-3 divide-y divide-slate-100">{entregas.map(e =>
+      <li key={e.entrega} className="py-2 text-xs">
+        <strong>{e.orden} · {e.destino}</strong>
+        <div className="break-all">{e.entrega} · {e.estado_entrega}</div>
+        <div>{e.contenedores} contenedores · {kilos.format(e.kg)} kg</div>
+      </li>)}</ul>
   </article>;
 }
 
-/**
- * Panel de planeación 100 % visual: no crea salidas ni afecta inventario.
- * Su persistencia es exclusivamente local al navegador y por ID de cliente.
- */
 export default function PortalPlanTransportes({ clienteId }: { clienteId: number }) {
-  const [vehiculos, setVehiculos] = useState<Vehiculo[]>([]);
-  const [claveCargada, setClaveCargada] = useState<string | null>(null);
-  const storageKey = STORAGE_VERSION + ':' + clienteId;
-
+  const [entregas, setEntregas] = useState<Entrega[] | null>(null);
+  const [error, setError] = useState('');
   useEffect(() => {
-    let guardados: Vehiculo[] = [];
-    try {
-      const almacenado = window.localStorage.getItem(storageKey);
-      guardados = almacenado ? validarVehiculos(JSON.parse(almacenado)) : [];
-    } catch {
-      guardados = [];
-    }
-    setVehiculos(guardados);
-    setClaveCargada(storageKey);
-  }, [storageKey]);
-
-  useEffect(() => {
-    if (claveCargada !== storageKey) return;
-    try {
-      window.localStorage.setItem(storageKey, JSON.stringify(vehiculos));
-    } catch {
-      // Puede estar deshabilitado el almacenamiento del navegador; la vista sigue funcionando.
-    }
-  }, [claveCargada, storageKey, vehiculos]);
-
-  const totales = useMemo(() => vehiculos.reduce((total, vehiculo) => {
-    total.contenedores += vehiculo.contenedores;
-    total.capacidad += CAPACIDAD[vehiculo.tipo];
-    return total;
-  }, { contenedores: 0, capacidad: 0 }), [vehiculos]);
-
-  const agregar = (tipo: TipoTransporte) => {
-    if (vehiculos.length >= MAX_VEHICULOS) return;
-    const id = typeof crypto !== 'undefined' && 'randomUUID' in crypto
-      ? crypto.randomUUID()
-      : Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
-    setVehiculos(actuales => [...actuales, { id, tipo, contenedores: 0 }]);
-  };
-  const cambiar = (id: string, cantidad: number) => setVehiculos(actuales =>
-    actuales.map(v => v.id === id
-      ? { ...v, contenedores: enteroEnRango(cantidad, CAPACIDAD[v.tipo]) } : v));
-  const eliminar = (id: string) => setVehiculos(actuales => actuales.filter(v => v.id !== id));
-  const cargando = claveCargada !== storageKey;
-
-  return <section className="rounded-2xl border border-[#e0e8e0] bg-white p-5 shadow-sm md:p-6"
-    aria-labelledby="plan-transporte-titulo">
-    <div className="flex flex-wrap items-start justify-between gap-4">
-      <div>
-        <div className="flex flex-wrap items-center gap-2">
-          <h3 id="plan-transporte-titulo" className="flex items-center gap-2 text-lg font-bold text-[#173e35]">
-            <Truck size={21} className="text-[#13735c]"/> Planeación visual de transportes
-          </h3>
-          <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800">
-            Simulación
-          </span>
-        </div>
-        <p className="mt-1 max-w-2xl text-xs leading-5 text-slate-500">
-          Agrega vehículos y representa cómo se llenan con contenedores.
-          No se generan salidas reales, manifiestos, reservas ni movimientos de inventario.
-        </p>
-      </div>
-      <div className="flex flex-wrap gap-2">
-        <button type="button" onClick={() => agregar('TORTON')} disabled={cargando || vehiculos.length >= MAX_VEHICULOS}
-          className="inline-flex items-center gap-2 rounded-xl bg-[#13735c] px-3 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#105b4a] disabled:cursor-not-allowed disabled:opacity-50">
-          <Plus size={15}/> Tortón · 12
-        </button>
-        <button type="button" onClick={() => agregar('TRAILER')} disabled={cargando || vehiculos.length >= MAX_VEHICULOS}
-          className="inline-flex items-center gap-2 rounded-xl border border-[#bcd7c6] bg-[#edf7f0] px-3 py-2.5 text-xs font-semibold text-[#155941] transition-colors hover:bg-[#dff1e5] disabled:cursor-not-allowed disabled:opacity-50">
-          <Plus size={15}/> Tráiler · 22
-        </button>
-      </div>
-    </div>
-    <div className="mt-5 grid grid-cols-3 gap-2 sm:gap-3">
-      <div className="rounded-xl bg-[#f4f8f5] p-3">
-        <p className="text-[11px] text-slate-500">Vehículos agregados</p>
-        <p className="mt-1 text-xl font-bold tabular-nums text-[#173e35]">{vehiculos.length}</p>
-      </div>
-      <div className="rounded-xl bg-[#f4f8f5] p-3">
-        <p className="text-[11px] text-slate-500">Contenedores planeados</p>
-        <p className="mt-1 text-xl font-bold tabular-nums text-[#173e35]">{totales.contenedores}</p>
-      </div>
-      <div className="rounded-xl bg-[#f4f8f5] p-3">
-        <p className="text-[11px] text-slate-500">Capacidad total</p>
-        <p className="mt-1 text-xl font-bold tabular-nums text-[#173e35]">{totales.capacidad}</p>
-      </div>
-    </div>
-    {cargando ? <p className="mt-5 py-8 text-center text-sm text-slate-500">Recuperando planeación visual...</p>
-      : vehiculos.length ? <div className="mt-5 grid gap-4 lg:grid-cols-2">
-        {vehiculos.map((vehiculo, indice) =>
-          <TarjetaTransporte key={vehiculo.id} vehiculo={vehiculo} ordinal={indice + 1}
-            cambiar={cambiar} eliminar={eliminar}/>)}
-      </div> : <div className="mt-5 flex flex-col items-center rounded-xl border border-dashed border-[#cbded1] bg-[#fbfdfb] px-4 py-8 text-center">
-        <span className="rounded-xl bg-[#e8f3ec] p-3 text-[#176f5b]"><Package size={27}/></span>
-        <p className="mt-3 text-sm font-semibold text-[#173e35]">Todavía no hay transportes en esta planeación</p>
-        <p className="mt-1 max-w-md text-xs leading-5 text-slate-500">
-          Agrega un tortón o un tráiler y utiliza los controles para cargar contenedores.
-          Cada casilla iluminada representa un contenedor ocupado.
-        </p>
-      </div>}
-    <p className="mt-4 flex items-start gap-2 text-[11px] leading-5 text-slate-500">
-      <Info size={15} className="mt-0.5 shrink-0"/>
-      Esta planeación se conserva únicamente en este navegador, separada por cliente.
-      Otros usuarios o dispositivos no la verán y puede perderse si se borran los datos del navegador.
-      No representa embarques confirmados ni modifica existencias.
-    </p>
+    let activo = true;
+    let consultando = false;
+    const cargar = async () => {
+      if (consultando || document.hidden) return;
+      consultando = true;
+      try {
+        const res = await pedir('/api/portal-cliente/transportes?clienteId=' + clienteId, undefined, 'GET');
+        if (activo) { setEntregas(res.entregas); setError(''); }
+      } catch (e) {
+        if (activo) setError(e instanceof Error ? e.message : 'No se pudieron consultar los transportes.');
+      } finally { consultando = false; }
+    };
+    void cargar();
+    const timer = window.setInterval(cargar, 60000);
+    document.addEventListener('visibilitychange', cargar);
+    return () => { activo = false; clearInterval(timer); document.removeEventListener('visibilitychange', cargar); };
+  }, [clienteId]);
+  const viajes = new Map<number, Entrega[]>();
+  for (const e of entregas ?? []) {
+    const grupo = viajes.get(e.viaje_id);
+    if (grupo) grupo.push(e);
+    else viajes.set(e.viaje_id, [e]);
+  }
+  const grupos = Array.from(viajes.values());
+  const terminados = grupos.filter(grupo => grupo[0].estado === 'ENTREGADO');
+  return <section className="rounded-2xl border border-[#e0e8e0] bg-white p-5 shadow-sm md:p-6">
+    <h3 className="flex items-center gap-2 text-lg font-bold text-[#173e35]"><Truck size={21}/> Transportes de Logística</h3>
+    <p className="mt-1 text-xs text-slate-600">Cada casilla coloreada representa un contenedor asignado a este cliente.</p>
+    {error && <p className="mt-3 text-sm text-red-700" role="alert">Error al actualizar: {error}</p>}
+    {!error && entregas === null && <p role="status">Consultando viajes…</p>}
+    {entregas && !grupos.length && <p className="mt-3 text-sm">Todavía no hay viajes con entregas asignadas a este cliente.</p>}
+    <div className="mt-3 grid gap-3 lg:grid-cols-2">{grupos.filter(grupo => grupo[0].estado !== 'ENTREGADO')
+      .map(grupo => <TarjetaViaje key={grupo[0].viaje_id} entregas={grupo}/>)}</div>
+    {terminados.length > 0 && <details className="mt-4"><summary className="cursor-pointer font-semibold">
+      Viajes entregados ({terminados.length})</summary>
+      <div className="mt-3 grid gap-3 lg:grid-cols-2">{terminados.map(grupo =>
+        <TarjetaViaje key={grupo[0].viaje_id} entregas={grupo}/>)}</div>
+    </details>}
   </section>;
 }

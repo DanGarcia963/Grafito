@@ -170,7 +170,7 @@ export default function PortalClientePage() {
         <PortalMovimientosSemanales tipo="entradas" key={"entradas-" + reporte.cliente.id} clienteId={reporte.cliente.id} esProduccion={esProduccion}/>
         <PortalMovimientosSemanales tipo="entregas" key={"entregas-" + reporte.cliente.id} clienteId={reporte.cliente.id} esProduccion={esProduccion}/>
         <PortalEntregasReales key={reporte.cliente.id} clienteId={reporte.cliente.id}/>
-        <PortalPlanTransportes key={reporte.cliente.id} clienteId={reporte.cliente.id}/>
+        <PortalPlanTransportes key={'transportes-' + reporte.cliente.id} clienteId={reporte.cliente.id}/>
         <section className="rounded-2xl border border-[#e0e8e0] bg-white p-5 shadow-sm md:p-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
