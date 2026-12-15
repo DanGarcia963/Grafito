@@ -17,6 +17,15 @@ import {
   pesoEsperado,
 } from './manifiestos.logic';
 
+const tiposOperador = ['OPERADOR','CHOFER','CONDUCTOR','TRANSPORTISTA','OPERADOR_TRANSPORTE'];
+const filtroOperadores: Prisma.personasWhereInput = {
+  OR: [
+    { tipo_persona: { in: tiposOperador, mode: 'insensitive' } },
+    { manifiestos_como_operador: { some: {} } },
+  ],
+};
+const camposOperador = { id_Persona: true, nombre: true, tipo_persona: true } as const;
+
 type Archivo = Express.Multer.File;
 const longitud = {
   no_Manifiesto: 100,
@@ -60,7 +69,7 @@ export class ManifiestosService {
     if (!operador || operador.estatus !== 'ACTIVO')
       throw new BadRequestException('Selecciona un operador de transporte activo.');
     const tipo = operador.tipo_persona.toUpperCase();
-    const claseValida = ['OPERADOR','CHOFER','CONDUCTOR','TRANSPORTISTA','OPERADOR_TRANSPORTE'].includes(tipo);
+    const claseValida = tiposOperador.includes(tipo);
     const utilizadoAnteriormente = claseValida ? true : Boolean(
       await tx.manifiestos.count({ where: { operador_id: operadorId } }));
     if (!claseValida && !utilizadoAnteriormente)
@@ -280,28 +289,37 @@ export class ManifiestosService {
     } };
   }
 
-  async catalogos(user: Usuario) {
-    const historicos = await this.prisma.manifiestos.findMany({
-      where: { operador_id: { not: null } },
-      select: { operador_id: true },
-      distinct: ['operador_id'],
+  async registrarOperador(valor: unknown) {
+    const nombre = typeof valor === 'string' ? valor.trim().replace(/\s+/g, ' ') : '';
+    if (!nombre || nombre.length > 150)
+      throw new BadRequestException('Escribe el nombre del operador (máximo 150 caracteres).');
+
+    return this.prisma.$transaction(async tx => {
+      // Serializa altas simultáneas del mismo nombre sin bloquear otros operadores.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(lower(${nombre}), 0))`;
+      const coincidencias = await tx.personas.findMany({
+        where: { ...filtroOperadores, nombre: { equals: nombre, mode: 'insensitive' } },
+        select: { ...camposOperador, estatus: true },
+      });
+      const activos = coincidencias.filter(p => p.estatus === 'ACTIVO');
+      if (activos.length > 1)
+        throw new ConflictException('Hay varios operadores con ese nombre. Selecciona uno del catálogo.');
+      if (activos.length) return { success: true, data: activos[0], creado: false };
+      if (coincidencias.length)
+        throw new ConflictException('El operador está inactivo. Solicita su reactivación.');
+      const data = await tx.personas.create({
+        data: { nombre, tipo_persona: 'OPERADOR', estatus: 'ACTIVO' },
+        select: camposOperador,
+      });
+      return { success: true, data, creado: true };
     });
-    const idsOperadoresHistoricos = historicos.flatMap(x =>
-      x.operador_id == null ? [] : [x.operador_id]);
+  }
+
+  async catalogos(user: Usuario) {
     const [operadores, ordenes, clientes] = await Promise.all([
       this.prisma.personas.findMany({
-        where: {
-          estatus: 'ACTIVO',
-          OR: [
-            { tipo_persona: {
-              in: ['OPERADOR','CHOFER','CONDUCTOR','TRANSPORTISTA','OPERADOR_TRANSPORTE'],
-              mode: 'insensitive',
-            } },
-            ...(idsOperadoresHistoricos.length
-              ? [{ id_Persona: { in: idsOperadoresHistoricos } }] : []),
-          ],
-        },
-        select: { id_Persona: true, nombre: true, tipo_persona: true },
+        where: { ...filtroOperadores, estatus: 'ACTIVO' },
+        select: camposOperador,
         orderBy: { nombre: 'asc' },
       }),
       this.prisma.crm_ordenes_venta.findMany({
