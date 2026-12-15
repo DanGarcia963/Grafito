@@ -540,6 +540,10 @@ export class ManifiestosService {
     archivos: { documento_manifiesto?: Archivo[]; documento_llegada?: Archivo[] },
     user: Usuario,
   ) {
+    const destino = body.destino === undefined ? 'VERIFICAR_DATOS' : body.destino;
+    if (destino !== 'VERIFICAR_DATOS' && destino !== 'CONTADURIA' && destino !== 'RESGUARDO')
+      throw new BadRequestException('Selecciona un destino válido para el manifiesto completo.');
+
     const ordenId = this.entero(body.orden_venta_id, 'Orden de venta');
     const clienteId = this.entero(body.cliente_id, 'Cliente');
     const operadorId = this.entero(body.operador_id, 'Operador', true)!;
@@ -604,7 +608,8 @@ export class ManifiestosService {
 
       const data: Prisma.manifiestosUncheckedCreateInput = {
         fecha_Expedicion: fecha,
-        estado: 'VERIFICAR_DATOS',
+        // Enviar a una etapa no acredita el checklist, la firma ni el resguardo del PDF.
+        estado: destino,
         ...(orden ? { orden_venta_id: orden.id } : {}),
         cliente_id: clienteFinal,
         operador_id: operadorId,
@@ -632,13 +637,19 @@ export class ManifiestosService {
         : await tx.manifiestos.create({ data });
       await this.auditar(tx, created, existente?.estado ?? null, 'REGISTRO_COMPLETO_POR_SHYMA', user, {
         orden_venta_id: orden?.id ?? null,
+        destino,
         documento_manifiesto: Boolean(documento),
         documento_llegada: Boolean(llegada),
       });
       return created;
     });
     this.notificar(item.id);
-    return { success: true, data: item, mensaje: 'Manifiesto completo registrado; quedó pendiente la validación del checklist SHyMA.' };
+    const mensajes = {
+      VERIFICAR_DATOS: 'Manifiesto registrado y enviado a SHyMA para validar los datos.',
+      CONTADURIA: 'Manifiesto registrado y enviado a Contaduría para firma.',
+      RESGUARDO: 'Manifiesto enviado directamente a Resguardo. Falta confirmar el PDF final.',
+    };
+    return { success: true, data: item, mensaje: mensajes[destino] };
   }
 
   async asignar(id: number, body: Record<string, unknown>, user: Usuario) {
