@@ -51,6 +51,35 @@ const stages: { id: Stage; label: string; area: string; hint: string }[] = [
   { id: 'CONTADURIA', label: 'Contaduría', area: 'Contaduría', hint: 'Registra la firma de la persona autenticada.' },
   { id: 'RESGUARDO', label: 'Resguardo', area: 'SHyMA', hint: 'Sube y conserva el PDF final del manifiesto.' },
 ];
+const completeDestinations = [
+  { id: 'VERIFICAR_DATOS', label: 'Validar datos', hint: 'SHyMA revisará el checklist antes de enviar a firma.', action: 'Registrar y enviar a validación' },
+  { id: 'CONTADURIA', label: 'Contaduría para firma', hint: 'Pasa a firma sin pasar por el checklist de SHyMA.', action: 'Registrar y enviar a Contaduría' },
+  { id: 'RESGUARDO', label: 'Resguardo directo', hint: 'Omite el checklist y la firma en el sistema. SHyMA deberá confirmar el PDF final.', action: 'Registrar y enviar a Resguardo' },
+] as const;
+
+function CompleteDestination({ busy }: { busy: boolean }) {
+  const [selected, setSelected] = useState<(typeof completeDestinations)[number]>(completeDestinations[0]);
+  return <>
+    <fieldset disabled={busy}>
+      <legend className="mb-2 font-semibold text-slate-100">¿A dónde se enviará el manifiesto?</legend>
+      <div className="grid gap-2 sm:grid-cols-3">
+        {completeDestinations.map(option => <label key={option.id}
+          className={`flex cursor-pointer items-start gap-2 rounded-lg border p-3 ${selected.id === option.id
+            ? 'border-violet-400 bg-violet-950/60' : 'border-slate-700 bg-slate-950 hover:border-slate-500'}`}>
+          <input type="radio" className="mt-1 accent-violet-400" name="destino" value={option.id}
+            checked={selected.id === option.id} onChange={() => setSelected(option)} />
+          <span><span className="block text-sm font-semibold">{option.label}</span>
+            <span className="mt-1 block text-xs text-slate-300">{option.hint}</span>
+          </span>
+        </label>)}
+      </div>
+    </fieldset>
+    <button type="submit" disabled={busy} className="w-full rounded-lg bg-violet-700 px-4 py-2 font-semibold hover:bg-violet-600 disabled:opacity-50">
+      {selected.action}
+    </button>
+  </>;
+}
+
 const metadataFields = [
   ['razon_social_generadora', 'Razón social generadora'],
   ['nombre_residuo', 'Nombre del residuo'],
@@ -563,7 +592,9 @@ export default function ManifiestosPage() {
               </div>}
 
               <details className="mt-3 border-t border-slate-800 pt-2"><summary className="cursor-pointer text-[11px] text-slate-500">Bitácora · {m.eventos.length}</summary>
-                <ol className="mt-2 space-y-2">{m.eventos.map(event => <li key={event.id} className="border-l border-slate-700 pl-2 text-[10px]"><span className="text-slate-300">{event.accion.replaceAll('_', ' ')}</span><span className="block text-slate-500">{event.actor?.nombre ?? event.actor_usuario} · {showDate(event.creado_en)}</span></li>)}</ol>
+                <ol className="mt-2 space-y-2">{m.eventos.map(event => <li key={event.id} className="border-l border-slate-700 pl-2 text-[10px]"><span className="text-slate-300">{event.accion.replaceAll('_', ' ')}{event.accion === 'REGISTRO_COMPLETO_POR_SHYMA' && event.estado_nuevo && (
+                  <> → {stages.find(stage => stage.id === event.estado_nuevo)?.label ?? event.estado_nuevo}</>
+                )}</span><span className="block text-slate-500">{event.actor?.nombre ?? event.actor_usuario} · {showDate(event.creado_en)}</span></li>)}</ol>
               </details>
             </article>)}
           </div>
@@ -600,7 +631,7 @@ export default function ManifiestosPage() {
           <label>PDF de llegada a almacén (opcional)<input name="documento_llegada" type="file" accept="application/pdf,.pdf" className="field" /></label>
         </fieldset>
         <p className="text-[11px] text-slate-400">Para manifiestos no GKN se requieren transportista, autorización SEMARNAT, placas y registro SCT. Cada PDF puede pesar hasta 10 MB.</p>
-        <button disabled={busy === 0} className="w-full rounded-lg bg-violet-700 px-4 py-2 font-semibold hover:bg-violet-600 disabled:opacity-50">Registrar y enviar a checklist SHyMA</button>
+        <CompleteDestination busy={busy !== null} />
       </form>}
       {modal.tipo === 'asignar' && modal.manifest && <form onSubmit={submitForm(modal.manifest.id, `/api/manifiestos/${modal.manifest.id}/asignar`, f => Object.fromEntries([...f.entries()]))} className="space-y-4">
         <MetadataInputs products={catalogs.productos} manifest={modal.manifest} operators={catalogs.operadores} withAssignment />
