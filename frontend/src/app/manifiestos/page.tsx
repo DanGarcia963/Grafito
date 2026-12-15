@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type FormEvent } from 'react';
+import Documento from './Documento';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowDownToLine, CheckCircle2, ClipboardCheck, FileText, Mail, RefreshCw, Truck } from 'lucide-react';
@@ -263,7 +264,7 @@ function MetadataInputs({ manifest, operators, register, products, registerProdu
         if (key === 'nombre_residuo') return <ProductField key={key} products={products}
           current={manifest?.nombre_residuo} register={registerProduct} />;
         if (manifest?.es_gkn && !allowGknEdit && (key === 'transportista' || key.startsWith('transportista_'))) return null;
-        return <label key={key}>{label}<input name={key} required={complete && requiredFields.has(key)} maxLength={key === 'transportista_placas' ? 40 : 200} defaultValue={asText(manifest?.[key])} className="field" /></label>;
+        return <label key={key}>{label}<input name={key} required={complete && requiredFields.has(key)} maxLength={key === 'transportista_placas' ? 40 : 200} defaultValue={complete && ['destino_razon_social','transportista'].includes(key)?'US Technologies S.A. de C.V.':asText(manifest?.[key])} className="field" /></label>;
       })}
     </div>
   </>;
@@ -330,6 +331,42 @@ function ChecklistInputs({ manifest, trazabilidad, consultando, errorTraza }: {
   </div>;
 }
 
+
+type Partida={nombre:string;cantidad:number;unidad:string;envase:string;capacidad:string;cretib:string};
+function detalle(m:Manifest){
+ return m.eventos.find(e=>e.accion==='REGISTRO_COMPLETO_POR_SHYMA')?.datos as {planta?:string;domicilio?:string;registro?:string;residuos?:Partida[]}|undefined;
+}
+function paraPDF(m:Manifest){
+ const d=detalle(m);
+ const datos:Record<string,string>={
+  manifiesto:m.no_Manifiesto||'',pagina:'1',generador:m.razon_social_generadora||'',registro_ambiental:d?.registro||'',domicilio_generador:d?.domicilio||'',
+  residuo_1:m.nombre_residuo||'',transportista:m.transportista||'',nombre_transportista:m.operador?.nombre||'',placas:m.transportista_placas||'',
+  registro_sct:m.transportista_registro_sct||'',autorizacion_transportista:m.transportista_autorizacion||'',destinatario:m.destino_razon_social||'',
+  autorizacion_destinatario:m.destino_autorizacion||''
+ };
+ d?.residuos?.forEach((r,i)=>{
+  if(!i&&r.nombre!==m.nombre_residuo)return;
+  datos['residuo_'+(i+1)]=[r.nombre,r.cretib].filter(Boolean).join(' · ');
+  datos['cantidad_'+(i+1)]=String(r.cantidad);datos['unidad_'+(i+1)]=r.unidad;
+  datos['tipo_'+(i+1)]=r.envase;datos['capacidad_'+(i+1)]=r.capacidad;
+ });
+ return datos;
+}
+function Partidas({products}:{products:Product[]}){
+ const [n,setN]=useState(0);
+ return <div className="sm:col-span-2 space-y-2">
+ <label>Partidas del PDF<select className="field" value={n} onChange={e=>setN(Number(e.target.value))}>
+ <option value="0">Conservar registro simple</option>{[1,2,3].map(i=><option key={i}>{i}</option>)}</select></label>
+ {Array.from({length:n},(_,i)=><fieldset key={i} data-partida className="grid gap-2 sm:grid-cols-3">
+ <legend>Residuo {i+1}{!i?' · producto principal':''}</legend>
+ {!!i&&<select required className="field" aria-label="Producto adicional" data-key="id"><option value="">Producto</option>{products.map(p=><option key={p.id_Produc_Mater} value={p.id_Produc_Mater}>{p.nombre_Producto}</option>)}</select>}
+ <input required className="field" placeholder="Cantidad" type="number" min="0.0001" step="0.0001" data-key="cantidad"/>
+ <select className="field" aria-label="Unidad" data-key="unidad"><option>kg</option><option>L</option><option>pza</option></select>
+ <input className="field" placeholder="Envase" data-key="envase"/><input className="field" placeholder="Capacidad y unidad" data-key="capacidad"/>
+ <input className="field" placeholder="CRETIB validado" data-key="cretib"/>
+ </fieldset>)}</div>
+}
+
 export default function ManifiestosPage() {
   const socket = useSocket();
   const router = useRouter();
@@ -341,6 +378,7 @@ export default function ManifiestosPage() {
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
+  const [externo,setExterno]=useState(false);
   const [modal, setModal] = useState<ManifestModal | null>(null);
   const [trazabilidad, setTrazabilidad] = useState<Trace | null>(null);
   const [consultandoTraza, setConsultandoTraza] = useState(false);
@@ -507,7 +545,11 @@ export default function ManifiestosPage() {
     const formElement = e.currentTarget;
     setBusy(0); setError(''); setNotice('');
     try {
-      const result = await upload('/api/manifiestos/completo', new FormData(formElement));
+      const payload=new FormData(formElement);
+      const filas=Array.from(formElement.querySelectorAll('[data-partida]'),row=>Object.fromEntries(
+        Array.from(row.querySelectorAll<HTMLInputElement>('[data-key]'),field=>[field.dataset.key,field.value])));
+      if(filas.length)payload.set('partidas',JSON.stringify(filas));
+      const result = await upload('/api/manifiestos/completo', payload);
       setNotice(result.mensaje ?? 'Manifiesto completo registrado.');
       formElement.reset();
       await load();
@@ -539,7 +581,7 @@ export default function ManifiestosPage() {
 
     {area === 'seguridad' && <div className="mb-5 flex flex-wrap gap-3">
       <button type="button" onClick={() => setModal({ tipo: 'crear' })} className="rounded-lg border border-cyan-800 bg-cyan-950/60 px-4 py-3 text-left text-sm font-semibold text-cyan-200 hover:bg-cyan-900/60">+ Crear solicitud para Recolección</button>
-      <button type="button" onClick={() => setModal({ tipo: 'completo' })} className="rounded-lg border border-violet-800 bg-violet-950/60 px-4 py-3 text-left text-sm font-semibold text-violet-200 hover:bg-violet-900/60">+ Registrar manifiesto completo</button>
+      <button type="button" onClick={() => {setExterno(false);setModal({ tipo: 'completo' })}} className="rounded-lg border border-violet-800 bg-violet-950/60 px-4 py-3 text-left text-sm font-semibold text-violet-200 hover:bg-violet-900/60">+ Registrar manifiesto completo</button>
     </div>}
 
     <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -573,6 +615,8 @@ export default function ManifiestosPage() {
               {(m.orden_venta || m.cliente) && <p className="mt-3 rounded-lg border border-slate-800 bg-slate-900 p-2 text-[11px] text-slate-400">{m.orden_venta?.cliente.nombre ?? m.cliente?.nombre}{area === 'seguridad' && ((m.cliente?.crm_perfil_comercial?.correo ?? m.orden_venta?.cliente.crm_perfil_comercial?.correo) ? ` · ${m.cliente?.crm_perfil_comercial?.correo ?? m.orden_venta?.cliente.crm_perfil_comercial?.correo}` : ' · sin correo registrado')}{m.orden_venta && <> · Compra {m.numero_compra ?? m.orden_venta.orden_cliente} · Recepción {m.orden_venta.materiales_recibidos?.length ? 'con vínculo directo' : 'revisar trazabilidad física en SHyMA'}</>}</p>}
               {m.motivo_correccion && <p className="mt-3 whitespace-pre-line rounded-lg border border-amber-900/70 bg-amber-950/40 p-2 text-[11px] text-amber-200">Observaciones SHyMA: {m.motivo_correccion}</p>}
               {m.documento_llegada_nombre && <button onClick={() => void download(m.id, 'llegada', m.documento_llegada_nombre!)} className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-slate-700 px-2 py-1.5 text-[11px] text-slate-300 hover:bg-slate-800"><ArrowDownToLine size={13} /> Documento de llegada</button>}
+              <p>{m.es_gkn?'GKN · PDF externo':'UST'} · {detalle(m)?.planta}</p>
+              {detalle(m)?.residuos?.map((r,i)=><p key={i}>{i?r.nombre:m.nombre_residuo} · {r.cantidad} {r.unidad}</p>)}
               {m.documento_manifiesto_nombre && <button onClick={() => void download(m.id, 'manifiesto', m.documento_manifiesto_nombre!)} className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-slate-700 px-2 py-1.5 text-[11px] text-slate-300 hover:bg-slate-800"><FileText size={13} /> PDF de manifiesto</button>}
 
               {m.estado === 'PEDIDO' && area === 'logistica' && <button type="button" onClick={() => setModal({ tipo: 'asignar', manifest: m })} className="mt-3 w-full rounded-lg bg-cyan-700 px-3 py-2 text-xs font-semibold hover:bg-cyan-600">Asignar número y completar datos</button>}
@@ -619,19 +663,36 @@ export default function ManifiestosPage() {
         <p className="text-xs text-slate-400 sm:col-span-2">Al elegir una OV se conserva el manifiesto generado al confirmar esa venta. Sin OV, completa el cliente y marca GKN para registrar una recepción independiente.</p>
         <button disabled={busy === 0} className="rounded-lg bg-cyan-700 px-4 py-2 font-semibold hover:bg-cyan-600 disabled:opacity-50 sm:col-span-2">Crear solicitud para Recolección</button>
       </fieldset></form>}
-      {modal.tipo === 'completo' && <form onSubmit={createComplete} encType="multipart/form-data" className="space-y-4">
+      {modal.tipo === 'completo' && <form onChange={e=>{
+        const field=e.target as EventTarget; if(!(field instanceof HTMLSelectElement))return;
+        const form=e.currentTarget;
+        const select=form.elements.namedItem('es_gkn') as HTMLSelectElement;
+        if(['cliente_id','orden_venta_id'].includes(field.name)){
+          const nombre=field.name==='cliente_id'?catalogs.clientes.find(c=>c.id_Persona===Number(field.value))?.nombre:catalogs.ordenes.find(o=>o.id===Number(field.value))?.cliente.nombre;
+          if(nombre)select.value=String(/\bGKN\b/i.test(nombre));
+        }
+        if(['cliente_id','orden_venta_id','es_gkn'].includes(field.name)){
+          setExterno(select.value==='true');
+          const t=form.elements.namedItem('transportista') as HTMLInputElement;
+          if(!t.value||t.value==='US Technologies S.A. de C.V.')t.value=select.value==='true'?'':'US Technologies S.A. de C.V.';
+        }
+      }} onSubmit={createComplete} encType="multipart/form-data" className="space-y-4">
         <fieldset disabled={busy !== null} className="grid gap-3 sm:grid-cols-2">
           <OrderClientFields catalogs={catalogs} register={area === 'seguridad' ? registerClient : undefined} complete />
           <MetadataInputs products={catalogs.productos} registerProduct={area === 'seguridad' ? registerProduct : undefined}
             operators={catalogs.operadores} withAssignment allowGknEdit complete
             register={area === 'seguridad' ? registerOperator : undefined} />
+          <label>Planta generadora<input name="planta" className="field"/></label>
+          <label>Registro ambiental<input name="registro" className="field"/></label>
+          <label>Domicilio de la planta<input name="domicilio" className="field"/></label>
+          <Partidas products={catalogs.productos}/>
           <label>Peso previsto del material a recibir (kg, opcional)<input name="peso_pedido" type="number" min="0.0001" step="0.0001" className="field" /></label>
           <label>Peso de llegada (kg)<input required name="peso_llegada" type="number" min="0.0001" step="0.0001" className="field" /></label>
           <label>PDF del manifiesto (opcional)<input name="documento_manifiesto" type="file" accept="application/pdf,.pdf" className="field" /></label>
           <label>PDF de llegada a almacén (opcional)<input name="documento_llegada" type="file" accept="application/pdf,.pdf" className="field" /></label>
         </fieldset>
         <p className="text-[11px] text-slate-400">Para manifiestos no GKN se requieren transportista, autorización SEMARNAT, placas y registro SCT. Cada PDF puede pesar hasta 10 MB.</p>
-        <CompleteDestination busy={busy !== null} />
+        {externo?<><input type="hidden" name="destino" value="RESGUARDO"/><button disabled={busy!==null} className="rounded bg-cyan-800 p-3">GKN · Registrar para resguardo del PDF externo</button></>:<CompleteDestination busy={busy !== null} />}
       </form>}
       {modal.tipo === 'asignar' && modal.manifest && <form onSubmit={submitForm(modal.manifest.id, `/api/manifiestos/${modal.manifest.id}/asignar`, f => Object.fromEntries([...f.entries()]))} className="space-y-4">
         <MetadataInputs products={catalogs.productos} manifest={modal.manifest} operators={catalogs.operadores} withAssignment />
@@ -654,6 +715,7 @@ export default function ManifiestosPage() {
         <button disabled={busy === modal.manifest.id} className="w-full rounded-lg bg-amber-700 px-3 py-2 text-sm font-semibold hover:bg-amber-600 disabled:opacity-50">Guardar corrección y enviar</button>
       </form>}
       {modal.tipo === 'resguardo' && modal.manifest && <form onSubmit={submitUpload(modal.manifest.id, `/api/manifiestos/${modal.manifest.id}/resguardo`)} className="space-y-4">
+        {!modal.manifest.es_gkn&&<Documento datos={paraPDF(modal.manifest)}/>}
         <label>{modal.manifest.documento_manifiesto_nombre ? `PDF del manifiesto ya cargado: ${modal.manifest.documento_manifiesto_nombre}` : 'PDF final del manifiesto'}<input required={!modal.manifest.documento_manifiesto_nombre} name="documento_manifiesto" type="file" accept="application/pdf,.pdf" className="field" /></label>
         <button disabled={busy === modal.manifest.id} className="w-full rounded-lg bg-cyan-700 px-3 py-2 text-sm font-semibold hover:bg-cyan-600 disabled:opacity-50">{modal.manifest.documento_manifiesto_nombre ? 'Confirmar resguardo' : 'Guardar en resguardo'}</button>
       </form>}

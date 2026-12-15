@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import {
   BadRequestException,
   Body,
@@ -53,6 +54,13 @@ export class ManifiestosController {
   @Header('Cache-Control', 'private, no-store')
   listar(@Req() request: any) {
     return this.service.listar(request.usuario);
+  }
+
+  @Get('plantilla-ust')
+  @Areas('seguridad')
+  @Header('Cache-Control', 'private, no-store')
+  async plantilla() {
+    return new StreamableFile(await readFile(__dirname + '/plantillas/ust.pdf'), { type: 'application/pdf' });
   }
 
   @Get('catalogos')

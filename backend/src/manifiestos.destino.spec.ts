@@ -35,6 +35,15 @@ describe('Destino del manifiesto completo', () => {
     return { service, guardar, evento };
   }
 
+  it('conserva partidas sin acreditar el resguardo externo', async () => {
+    const {service, evento} = preparar();
+    const partidas = JSON.stringify([{cantidad:'25',unidad:'L'},{id:4,cantidad:'45',unidad:'kg'}]);
+    const {data} = await service.crearCompleto({...formulario, destino:'RESGUARDO', planta:'A', partidas},{},usuario);
+    expect(data.resguardado_en).toBeUndefined();
+    expect(evento.mock.calls[0][0].data.datos.residuos).toHaveLength(2);
+    await expect(service.crearCompleto({...formulario,partidas:'[{}]'},{},usuario)).rejects.toThrow(BadRequestException);
+  });
+
   it.each(['VERIFICAR_DATOS', 'CONTADURIA', 'RESGUARDO'])('envía a %s y audita sin acreditar pasos omitidos', async destino => {
     const { service, evento } = preparar();
     const { data } = await service.crearCompleto({ ...formulario, destino }, {}, usuario);

@@ -565,6 +565,23 @@ export class ManifiestosService {
     const item = await this.prisma.$transaction(async (tx) => {
       values.nombre_residuo = await this.nombreResiduo(tx, body);
       this.validarCamposCompletos(values, esGkn);
+      const planta = this.texto(body.planta, 150, 'Planta') ?? '';
+      const domicilio = this.texto(body.domicilio, 250, 'Domicilio') ?? '';
+      const registro = this.texto(body.registro, 100, 'Registro ambiental') ?? '';
+      const residuos: Prisma.InputJsonObject[] = [];
+      if (body.partidas) {
+        let filas;
+        try { filas = JSON.parse(String(body.partidas)); } catch { throw new BadRequestException('Detalle inválido'); }
+        if (!Array.isArray(filas) || !filas.length || filas.length > 3)
+          throw new BadRequestException('Se admiten de 1 a 3 partidas.');
+        for (const fila of filas) {
+          if (!fila || !['kg','L','pza'].includes(fila.unidad) || !/^\d{1,10}(\.\d{1,4})?$/.test(String(fila.cantidad)) || !(Number(fila.cantidad)>0))
+            throw new BadRequestException('Cantidad o unidad inválida.');
+          const nombre = residuos.length ? await this.nombreResiduo(tx, { producto_residuo_id: fila.id }) : values.nombre_residuo;
+          residuos.push({ nombre, cantidad: Number(fila.cantidad), unidad: String(fila.unidad),
+            capacidad: this.texto(fila.capacidad, 40, "Capacidad") ?? "", envase: this.texto(fila.envase, 80, 'Envase') ?? '', cretib: this.texto(fila.cretib, 20, 'CRETIB') ?? '' });
+        }
+      }
       if (ordenId)
         await tx.$queryRaw`SELECT id FROM crm_ordenes_venta WHERE id = ${ordenId} FOR UPDATE`;
       const orden = ordenId
@@ -637,7 +654,7 @@ export class ManifiestosService {
         : await tx.manifiestos.create({ data });
       await this.auditar(tx, created, existente?.estado ?? null, 'REGISTRO_COMPLETO_POR_SHYMA', user, {
         orden_venta_id: orden?.id ?? null,
-        destino,
+        destino, planta, domicilio, registro, residuos,
         documento_manifiesto: Boolean(documento),
         documento_llegada: Boolean(llegada),
       });
