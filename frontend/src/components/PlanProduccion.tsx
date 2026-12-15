@@ -209,9 +209,12 @@ export default function PlanProduccion({
               Number(reproceso ? s.disponible_reproceso : s.disponible) > 0 && (
                 <label key={`${s.lote_inventario_id}:${s.ubicacion_id}`}>
                   {s.folio} · {s.producto} · {s.ubicacion} · {s.propiedad} ·
+                  {s.ciclo?.prensa && <strong>{s.ciclo.prensa} · vuelta {s.ciclo.vuelta} · </strong>}
+                  {s.ciclo?.error && <span className="block text-red-700">{s.ciclo.error}</span>}
                   {s.condicion} · disponible{" "}
                   {reproceso ? s.disponible_reproceso : s.disponible} {s.unidad}
                   <input
+                    disabled={Boolean(s.ciclo?.error)}
                     aria-label={`Reservar ${s.folio}`}
                     name={`material-${i}`}
                     type="number"

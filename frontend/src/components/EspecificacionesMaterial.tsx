@@ -17,11 +17,13 @@ export default function EspecificacionesMaterial({
   unidad,
   contenedoresObligatorios = false,
   productoTerminado = false,
+  cicloAutomatico = false,
 }: {
   config?: Config | null;
   unidad?: string;
   contenedoresObligatorios?: boolean;
   productoTerminado?: boolean;
+  cicloAutomatico?: boolean;
 }) {
   const [elegibles, setElegibles] = useState<{ codigo: string; estado: string }[]>([]);
   const [errorContenedores, setErrorContenedores] = useState("");
@@ -46,7 +48,9 @@ export default function EspecificacionesMaterial({
         name="especificaciones"
         value={JSON.stringify({ version: 1, atributos, contenedores })}
       />
-      {(config?.campos ?? []).map((c) => (
+      {(config?.campos ?? []).filter(c =>
+        !cicloAutomatico || !["tipo_prensa", "numero_vuelta"].includes(c.clave)
+      ).map((c) => (
         <label key={c.clave}>
           {c.etiqueta}
           <select

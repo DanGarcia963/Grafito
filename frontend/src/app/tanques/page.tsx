@@ -1819,6 +1819,7 @@ export default function TanquesPage() {
                       Puedes elegir un LP pendiente de esta OP o capturar un folio nuevo. Indica la cantidad de cada material que cargarás. El resto
                       sigue reservado para los siguientes lotes.
                     </p>
+                    <p className="text-sm text-amber-200">Carga únicamente material de la misma prensa y vuelta en este tanque.</p>
                     {form.dato.reservas_material
                       .filter(
                         (r: any) =>
@@ -1827,6 +1828,8 @@ export default function TanquesPage() {
                       .map((r: any) => (
                         <label key={r.id}>
                           {r.lote.folio} · {r.lote.producto.nombre_Producto} ·
+                          {r.ciclo?.prensa && <strong>{r.ciclo.prensa} · vuelta {r.ciclo.vuelta} · </strong>}
+                          {r.ciclo?.error && <span className="block text-red-300">{r.ciclo.error}</span>}
                           disponible {r.pendiente} {r.lote.unidad}
                           {Array.isArray(r.contenedores_fisicos) && r.contenedores_fisicos.length ? (
                             <div className="mt-2 space-y-2 rounded-xl border border-emerald-700/50 bg-slate-900/40 p-3">
@@ -1839,6 +1842,7 @@ export default function TanquesPage() {
                                   <input
                                     className={input + " w-32"}
                                     aria-label={"Kilogramos del contenedor " + envase.codigo}
+                                    disabled={Boolean(r.ciclo?.error)}
                                     name={"envase-" + r.id + "-" + envase.id}
                                     type="number"
                                     min="0"
@@ -1853,6 +1857,7 @@ export default function TanquesPage() {
                             <>
                               <input
                                 className={input}
+                                disabled={Boolean(r.ciclo?.error)}
                                 name={"reserva-" + r.id}
                                 type="number"
                                 min="0"
@@ -1913,7 +1918,16 @@ export default function TanquesPage() {
                         </option>
                       </select>
                     </label>
+                    {form.dato.ciclo?.error && <p role="alert" className="text-red-300">{form.dato.ciclo.error}</p>}
+                    {form.dato.ciclo?.prensa && (
+                      <div className="rounded-xl border border-emerald-600 p-3">
+                        <strong>{form.dato.ciclo.prensa} · vuelta de entrada {form.dato.ciclo.vuelta}</strong>
+                        <p>La descarga liberada queda en la vuelta {form.dato.ciclo.siguiente}.</p>
+                        <p>Si se descarga como F.E., conserva la vuelta {form.dato.ciclo.vuelta}.</p>
+                      </div>
+                    )}
                     <EspecificacionesMaterial
+                      cicloAutomatico={Boolean(form.dato.ciclo)}
                       key={"descarga-" + form.dato.id_Lote_Produccion}
                       config={
                         form.dato.orden.productos_materiales
@@ -1947,7 +1961,7 @@ export default function TanquesPage() {
                 )}
                 <div className="flex gap-2">
                   <button className={boton}
-                    disabled={busy || (form.tipo === "iniciar" && motivosInicio(form.dato).length > 0)}
+                    disabled={busy || (form.tipo === "descargar" && Boolean(form.dato.ciclo?.error)) || (form.tipo === "iniciar" && motivosInicio(form.dato).length > 0)}
                     title={form.tipo === "iniciar" && motivosInicio(form.dato).length > 0
                       ? "Resuelve los requisitos de tanque y reserva indicados arriba"
                       : undefined}>

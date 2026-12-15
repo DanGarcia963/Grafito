@@ -1,3 +1,5 @@
+import { cicloDeConsumos, cicloGrafito, controlaVueltas, validarCarga } from '../inventario/vueltas-grafito';
+import type { ConfiguracionOperativa } from '../inventario/especificaciones.logic';
 import {
   aptitudMaterial,
   especificacionesValidas,
@@ -116,7 +118,7 @@ export class ProductionService {
         },
         lotes_produccion: {
           include: {
-            movimientos: { include: { reversion: true } },
+            movimientos: { include: { reversion: true, lote: { select: { folio: true, especificaciones: true } } } },
             inventario_obtenido: true,
           },
           orderBy: { id_Lote_Produccion: 'asc' },
@@ -152,6 +154,8 @@ export class ProductionService {
         ...o,
         reservas_material: o.reservas_material.map((r) => ({
           ...r,
+          ciclo: controlaVueltas(r.lote.producto) || controlaVueltas(o.productos_materiales)
+            ? cicloGrafito([r.lote]) : null,
           pendiente: r.cantidad.sub(consumido(r.movimientos)),
           contenedores_fisicos: contenedoresFisicos.filter(x =>
             x.lote_inventario_id === r.lote_inventario_id &&
@@ -182,6 +186,9 @@ export class ProductionService {
           );
           return {
             ...l,
+            movimientos: l.movimientos.map(({ lote, ...movimiento }) => movimiento),
+            ciclo: l.estado === 'EN_PROCESO' && controlaVueltas(o.productos_materiales)
+              ? cicloGrafito(cicloDeConsumos(l.movimientos)) : null,
             cantidad_consumida: consumido(l.movimientos),
             cantidad_cargada,
             cantidad_producida,
@@ -1433,6 +1440,7 @@ export class ProductionService {
       await tx.$queryRaw`SELECT "id_Orden_Produc" FROM ordenes_produccion WHERE "id_Orden_Produc"=${opId} FOR UPDATE`;
       const op = await tx.ordenes_produccion.findUnique({
         where: { id_Orden_Produc: opId },
+        include: { productos_materiales: true },
       });
       if (
         !op ||
@@ -1492,6 +1500,7 @@ export class ProductionService {
         include: {
           lote: {
             include: {
+              producto: { select: { nombre_Producto: true, configuracion_operativa: true } },
               lote_produccion: true,
               recepcion: { select: { estado_checklist: true } },
               muestras: { where: { area_Muestra: 'CALIDAD', categoria_Muestra: 'MUESTRA_INICIAL' },
@@ -1515,6 +1524,7 @@ export class ProductionService {
         include: {
           lote: {
             include: {
+              producto: { select: { nombre_Producto: true, configuracion_operativa: true } },
               lote_produccion: true,
               recepcion: { select: { estado_checklist: true } },
               muestras: { where: { area_Muestra: 'CALIDAD', categoria_Muestra: 'MUESTRA_INICIAL' },
@@ -1524,6 +1534,12 @@ export class ProductionService {
           movimientos: { include: { reversion: true } },
         },
       });
+      if (reservas.some(r => r.lote.producto_id !== op.producto_id && controlaVueltas(r.lote.producto))) {
+        throw new BadRequestException('El producto de grafito de la reserva debe coincidir con la OP.');
+      }
+      if (controlaVueltas(op.productos_materiales)) {
+        validarCarga(reservas.map(r => r.lote));
+      }
       let carga = new Prisma.Decimal(0);
       for (const c of consumos) {
         const r = reservas.find((r) => r.id === c.id)!;
@@ -1670,6 +1686,10 @@ export class ProductionService {
       const lote = await tx.lotes_produccion.findUnique({
         where: { id_Lote_Produccion: id },
         include: {
+          movimientos: {
+            where: { tipo: 'SALIDA_CONSUMO' },
+            include: { reversion: true, lote: { select: { folio: true, especificaciones: true } } },
+          },
           ordenes_produccion: {
             include: {
               ventas_asignadas: {
@@ -1762,9 +1782,21 @@ export class ProductionService {
           throw new ConflictException('Falta el certificado digital aprobado de Calidad. No se permite descargar producto comercial sin expediente.');
         }
       }
-      const especificaciones = especificacionesValidas(
-        b.especificaciones,
-        op.productos_materiales.configuracion_operativa,
+      const config = op.productos_materiales.configuracion_operativa;
+      const ciclo = op.linea_Produccion?.trim().toUpperCase() === 'GRAFITO' && controlaVueltas(op.productos_materiales)
+        ? validarCarga(cicloDeConsumos(lote.movimientos)) : null;
+      let entrada = b.especificaciones;
+      if (ciclo) {
+        const atributos = { ...entrada?.atributos };
+        delete atributos.numero_vuelta;
+        delete atributos.tipo_prensa;
+        const campo = (config as ConfiguracionOperativa | null)?.campos?.find(c => c.clave === 'tipo_prensa');
+        if (campo) atributos.tipo_prensa = campo.opciones.find(p => p.toLowerCase() === ciclo.prensa.toLowerCase()) ?? ciclo.prensa;
+        entrada = { ...entrada, atributos };
+      }
+      let especificaciones = especificacionesValidas(
+        entrada,
+        config,
         op.unidad,
         cantidad,
         {
@@ -1772,6 +1804,16 @@ export class ProductionService {
             op.linea_Produccion?.trim().toUpperCase() === 'GRAFITO',
         },
       );
+      if (ciclo && especificaciones) {
+        especificaciones = {
+          ...especificaciones,
+          atributos: {
+            ...(especificaciones.atributos as Prisma.InputJsonObject),
+            tipo_prensa: ciclo.prensa,
+            numero_vuelta: fe ? ciclo.vuelta : ciclo.siguiente,
+          },
+        };
+      }
       const contenedores = (especificaciones as any)?.contenedores;
       if (
         op.linea_Produccion?.trim().toUpperCase() === 'GRAFITO' &&
