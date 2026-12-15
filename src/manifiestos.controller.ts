@@ -60,6 +60,12 @@ export class ManifiestosController {
     return this.service.catalogos(request.usuario);
   }
 
+  @Post('clientes')
+  @Areas('seguridad')
+  registrarCliente(@Body('nombre') nombre: unknown, @Body('correo') correo: unknown) {
+    return this.service.registrarCliente(nombre, correo);
+  }
+
   @Post('operadores')
   @Areas('seguridad')
   registrarOperador(@Body('nombre') nombre: unknown) {

@@ -289,6 +289,50 @@ export class ManifiestosService {
     } };
   }
 
+  async registrarCliente(valor: unknown, email?: unknown) {
+    const nombre = typeof valor === 'string' ? valor.trim().replace(/\s+/g, ' ') : '';
+    if (!nombre || nombre.length > 150)
+      throw new BadRequestException('Escribe el nombre o razón social (máximo 150 caracteres).');
+    const correo = typeof email === 'string' ? email.trim() || null : null;
+    if ((email != null && typeof email !== 'string') ||
+        (correo && (correo.length > 180 || !/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(correo))))
+      throw new BadRequestException('Escribe un correo válido o deja el campo vacío.');
+
+    const campos = {
+      id_Persona: true, nombre: true,
+      crm_perfil_comercial: { select: { correo: true } },
+    } as const;
+    return this.prisma.$transaction(async tx => {
+      // Comparte la clave de bloqueo con guardarCuenta de Ventas.
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${nombre.toLocaleLowerCase('es-MX')}))::text`;
+      const registros = await tx.personas.findMany({
+        where: { nombre: { equals: nombre, mode: 'insensitive' } },
+        select: { ...campos, estatus: true, tipo_persona: true },
+        take: 2,
+      });
+      if (registros.length > 1)
+        throw new ConflictException('Hay varias personas con ese nombre. Revisa el catálogo con Ventas.');
+      const persona = registros[0];
+      if (persona) {
+        if (persona.estatus !== 'ACTIVO')
+          throw new ConflictException('La persona está inactiva. Solicita su revisión a Ventas.');
+        if (!['CLIENTE', 'PROSPECTO'].includes(persona.tipo_persona.toUpperCase()) || !persona.crm_perfil_comercial)
+          throw new ConflictException('Ya existe una persona con ese nombre. Solicita a Ventas revisar su perfil.');
+        if (correo && correo.toLowerCase() !== persona.crm_perfil_comercial.correo?.toLowerCase())
+          throw new ConflictException('La cuenta ya existe con otro correo o sin correo. Selecciónala del catálogo o solicita la actualización a Ventas.');
+        return { success: true, data: persona, creado: false };
+      }
+      const data = await tx.personas.create({
+        data: {
+          nombre, tipo_persona: 'CLIENTE', estatus: 'ACTIVO',
+          crm_perfil_comercial: { create: { estado_comercial: 'CLIENTE', correo } },
+        },
+        select: campos,
+      });
+      return { success: true, data, creado: true };
+    });
+  }
+
   async registrarOperador(valor: unknown) {
     const nombre = typeof valor === 'string' ? valor.trim().replace(/\s+/g, ' ') : '';
     if (!nombre || nombre.length > 150)
