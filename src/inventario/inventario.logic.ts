@@ -1,3 +1,4 @@
+import { cicloGrafito, controlaVueltas, validarCarga } from './vueltas-grafito';
 import {
   aptitudMaterial,
   saldosContenedoresRestantes,
@@ -144,6 +145,7 @@ export async function existencias(
           origen: l.origen,
           estado_calidad_recepcion: l.estado_calidad_recepcion,
           especificaciones: l.especificaciones,
+          ciclo: controlaVueltas(l.producto) ? cicloGrafito([l]) : null,
           contenedores_restantes,
           orden_venta_id: l.orden_venta_id,
           ubicacion_id: u.id,
@@ -271,6 +273,10 @@ export async function crearOrdenProduccion(
       throw new ConflictException(
         'Existencia liberada insuficiente; actualiza los materiales',
       );
+    if (String(b.linea_Produccion).trim().toUpperCase() === 'GRAFITO' && (stock.ciclo || controlaVueltas(producto))) {
+      // Una OP puede reservar distintas vueltas para lotes de producción separados.
+      validarCarga([stock]);
+    }
     if (stock.orden_venta_id && stock.orden_venta_id !== ov?.id)
       throw new BadRequestException('Material comprometido con otra venta');
     if (stock.propiedad === 'DE_CLIENTE')
