@@ -98,11 +98,17 @@ async function upload(path: string, form: FormData) {
   return result;
 }
 
-function OperatorField({ operators, initialId, register }: {
-  operators: Person[];
+type RegisterPerson<T> = (nombre: string, correo?: string) => Promise<{ data: T; creado: boolean }>;
+
+function PersonField<T extends { id_Persona: number }>({ kind, options, initialId, register, required = false }: {
+  kind: 'Cliente' | 'Operador';
+  options: { id: number; label: string }[];
   initialId?: number;
-  register?: (nombre: string) => Promise<{ data: Person; creado: boolean }>;
+  register?: RegisterPerson<T>;
+  required?: boolean;
 }) {
+  const client = kind === 'Cliente';
+  const [email, setEmail] = useState('');
   const [selected, setSelected] = useState(String(initialId ?? ''));
   const [name, setName] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -114,10 +120,10 @@ function OperatorField({ operators, initialId, register }: {
     setSaving(true);
     setError('');
     try {
-      const { data, creado } = await register(name.trim());
+      const { data, creado } = await register(name.trim(), client ? email.trim() : undefined);
       setSelected(String(data.id_Persona));
       setName(null);
-      setNotice(creado ? 'Operador registrado y seleccionado.' : 'El operador ya existía y quedó seleccionado.');
+      setNotice(creado ? kind + ' registrado y seleccionado.' : 'Se seleccionó el registro existente sin modificarlo.');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'No se pudo registrar al operador.');
     } finally {
@@ -126,23 +132,28 @@ function OperatorField({ operators, initialId, register }: {
   }
 
   return <div className="space-y-2">
-    <label>Operador
-      <select required name="operador_id" value={name === null ? selected : ''}
+    <label>{kind}
+      <select required={required || name !== null} disabled={saving} name={client ? 'cliente_id' : 'operador_id'} value={name === null ? selected : ''}
         onChange={e => { setSelected(e.target.value); setNotice(''); setName(null); setError(''); }}
         className="field">
-        <option value="">Selecciona operador</option>
-        {operators.map(p => <option key={p.id_Persona} value={p.id_Persona}>{p.nombre} · {p.tipo_persona} · #{p.id_Persona}</option>)}
+        <option value="">Selecciona {kind.toLowerCase()}</option>
+        {options.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
       </select>
     </label>
     {register && (name === null
       ? <button type="button" className="text-xs font-semibold text-cyan-300 hover:underline"
-          onClick={() => { setName(''); setNotice(''); }}>+ Registrar operador</button>
+          onClick={() => { setName(''); setEmail(''); setNotice(''); }}>+ Registrar {kind.toLowerCase()}</button>
       : <div className="space-y-2 rounded-lg border border-slate-700 bg-slate-950 p-3">
-          <label>Nombre completo
+          <label>{client ? 'Nombre o razón social' : 'Nombre completo'}
             <input className="field" maxLength={150} value={name} disabled={saving}
               onChange={e => setName(e.target.value)}
               onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void save(); } }} />
           </label>
+          {client && <label className="block">Correo para enviar el manifiesto (opcional)
+            <input className="field" inputMode="email" maxLength={180} value={email} disabled={saving}
+              onChange={e => setEmail(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void save(); } }} />
+          </label>}
           <p className="text-xs text-slate-400">Se guardará en el catálogo al confirmar el alta.</p>
           {error && <p role="alert" className="text-xs text-red-300">{error}</p>}
           <div className="flex flex-wrap gap-3 text-xs">
@@ -157,13 +168,41 @@ function OperatorField({ operators, initialId, register }: {
   </div>;
 }
 
-function MetadataInputs({ manifest, operators, register, withAssignment = false, allowGknEdit = false, complete = false }: { manifest?: Manifest; operators: Person[]; register?: React.ComponentProps<typeof OperatorField>['register']; withAssignment?: boolean; allowGknEdit?: boolean; complete?: boolean }) {
+
+function OrderClientFields({ catalogs, register, complete = false }: {
+  catalogs: Catalogs;
+  register?: RegisterPerson<Client>;
+  complete?: boolean;
+}) {
+  const [orderId, setOrderId] = useState('');
+  const order = catalogs.ordenes.find(o => String(o.id) === orderId);
+  return <>
+    <label className="sm:col-span-2">Orden de venta (opcional)
+      <select name="orden_venta_id" className="field" value={orderId} onChange={e => setOrderId(e.target.value)}>
+        <option value="">Sin OV · {complete ? 'GKN independiente' : 'recepción independiente'}</option>
+        {catalogs.ordenes.map(o => <option key={o.id} value={o.id}>{o.folio} · {o.cliente.nombre} · {o.cantidad} {o.unidad}</option>)}
+      </select>
+    </label>
+    <div className="sm:col-span-2">
+      {order ? <p>Cliente de la OV · {order.cliente.nombre}</p> :
+        <PersonField kind="Cliente" register={register} required={complete}
+          options={catalogs.clientes.map(p => ({
+            id: p.id_Persona,
+            label: [p.nombre, p.crm_perfil_comercial?.correo || 'sin correo', '#' + p.id_Persona].join(' · '),
+          }))} />}
+    </div>
+  </>;
+}
+
+function MetadataInputs({ manifest, operators, register, withAssignment = false, allowGknEdit = false, complete = false }: { manifest?: Manifest; operators: Person[]; register?: RegisterPerson<Person>; withAssignment?: boolean; allowGknEdit?: boolean; complete?: boolean }) {
   const requiredFields = new Set(['razon_social_generadora', 'nombre_residuo', 'destino_autorizacion', 'destino_razon_social', 'linea_Produccion']);
   return <>
     {withAssignment && <div className="grid gap-3 sm:grid-cols-3">
       <label>No. manifiesto <input required name="no_Manifiesto" maxLength={100} defaultValue={manifest?.no_Manifiesto ?? ''} className="field" /></label>
       <label>Fecha de expedición <input required type="date" name="fecha_Expedicion" defaultValue={dateOnly(manifest?.fecha_Expedicion ?? new Date().toISOString())} className="field" /></label>
-      <OperatorField operators={operators} initialId={manifest?.operador?.id_Persona} register={register} />
+      <PersonField kind="Operador" required options={operators.map(p => ({
+        id: p.id_Persona, label: [p.nombre, p.tipo_persona, '#' + p.id_Persona].join(' · '),
+      }))} initialId={manifest?.operador?.id_Persona} register={register} />
     </div>}
     {allowGknEdit && <label>Clasificación<select name="es_gkn" defaultValue={String(manifest?.es_gkn ?? false)} className="field"><option value="false">No es GKN</option><option value="true">Es GKN</option></select></label>}
     <div className="grid gap-3 sm:grid-cols-2">
@@ -356,6 +395,22 @@ export default function ManifiestosPage() {
     finally { setBusy(null); }
   };
 
+  const registerClient: RegisterPerson<Client> = async (nombre, correo) => {
+    setBusy(0);
+    try {
+      const result = await pedir('/api/manifiestos/clientes', { nombre, correo });
+      const client: Client = result.data;
+      setCatalogs(c => ({
+        ...c,
+        clientes: [...c.clientes.filter(p => p.id_Persona !== client.id_Persona), client]
+          .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es')),
+      }));
+      return result;
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const registerOperator = async (nombre: string) => {
     setBusy(0);
     try {
@@ -478,27 +533,25 @@ export default function ManifiestosPage() {
       theme="dark"
     >
       {error && <p role="alert" className="mb-3 rounded-lg border border-red-900 bg-red-950/70 p-3 text-sm text-red-200">{error}</p>}
-      {modal.tipo === 'crear' && <form onSubmit={create} className="grid gap-3 sm:grid-cols-2">
-        <label className="sm:col-span-2">Orden de venta (opcional)<select name="orden_venta_id" className="field"><option value="">Sin OV · recepción independiente</option>{catalogs.ordenes.map(o => <option key={o.id} value={o.id}>{o.folio} · {o.cliente.nombre} · {o.cantidad} {o.unidad}</option>)}</select></label>
-        <label className="sm:col-span-2">Cliente registrado (para poder enviarle el manifiesto)<select name="cliente_id" className="field"><option value="">Selecciona cliente si no hay OV</option>{catalogs.clientes.map(p => <option key={p.id_Persona} value={p.id_Persona}>{p.nombre}{p.crm_perfil_comercial?.correo ? ` · ${p.crm_perfil_comercial.correo}` : ' · sin correo'}</option>)}</select></label>
+      {modal.tipo === 'crear' && <form onSubmit={create}><fieldset disabled={busy !== null} className="grid gap-3 sm:grid-cols-2">
+        <OrderClientFields catalogs={catalogs} register={area === 'seguridad' ? registerClient : undefined} />
         <label>Razón social generadora<input name="razon_social_generadora" required maxLength={200} className="field" /></label>
         <label>Nombre del residuo<input name="nombre_residuo" required maxLength={200} className="field" /></label>
         <label>Peso previsto del material a recibir (kg, opcional)<input name="peso_pedido" type="number" min="0.0001" step="0.0001" className="field" /></label>
         <label className="flex items-center gap-2 self-end rounded-lg border border-slate-700 bg-slate-950 p-3 text-xs"><input type="checkbox" name="es_gkn" /> Es GKN (obligatorio si no hay OV)</label>
         <p className="text-xs text-slate-400 sm:col-span-2">Al elegir una OV se conserva el manifiesto generado al confirmar esa venta. Sin OV, completa el cliente y marca GKN para registrar una recepción independiente.</p>
         <button disabled={busy === 0} className="rounded-lg bg-cyan-700 px-4 py-2 font-semibold hover:bg-cyan-600 disabled:opacity-50 sm:col-span-2">Crear solicitud para Recolección</button>
-      </form>}
+      </fieldset></form>}
       {modal.tipo === 'completo' && <form onSubmit={createComplete} encType="multipart/form-data" className="space-y-4">
-        <div className="grid gap-3 sm:grid-cols-2">
-          <label className="sm:col-span-2">Orden de venta (opcional)<select name="orden_venta_id" className="field"><option value="">Sin OV · GKN independiente</option>{catalogs.ordenes.map(o => <option key={o.id} value={o.id}>{o.folio} · {o.cliente.nombre} · {o.cantidad} {o.unidad}</option>)}</select></label>
-          <label className="sm:col-span-2">Cliente registrado<select name="cliente_id" className="field"><option value="">Se toma del cliente de la OV o selecciona uno</option>{catalogs.clientes.map(p => <option key={p.id_Persona} value={p.id_Persona}>{p.nombre}{p.crm_perfil_comercial?.correo ? ` · ${p.crm_perfil_comercial.correo}` : ' · sin correo'}</option>)}</select></label>
+        <fieldset disabled={busy !== null} className="grid gap-3 sm:grid-cols-2">
+          <OrderClientFields catalogs={catalogs} register={area === 'seguridad' ? registerClient : undefined} complete />
           <MetadataInputs operators={catalogs.operadores} withAssignment allowGknEdit complete
             register={area === 'seguridad' ? registerOperator : undefined} />
           <label>Peso previsto del material a recibir (kg, opcional)<input name="peso_pedido" type="number" min="0.0001" step="0.0001" className="field" /></label>
           <label>Peso de llegada (kg)<input required name="peso_llegada" type="number" min="0.0001" step="0.0001" className="field" /></label>
           <label>PDF del manifiesto (opcional)<input name="documento_manifiesto" type="file" accept="application/pdf,.pdf" className="field" /></label>
           <label>PDF de llegada a almacén (opcional)<input name="documento_llegada" type="file" accept="application/pdf,.pdf" className="field" /></label>
-        </div>
+        </fieldset>
         <p className="text-[11px] text-slate-400">Para manifiestos no GKN se requieren transportista, autorización SEMARNAT, placas y registro SCT. Cada PDF puede pesar hasta 10 MB.</p>
         <button disabled={busy === 0} className="w-full rounded-lg bg-violet-700 px-4 py-2 font-semibold hover:bg-violet-600 disabled:opacity-50">Registrar y enviar a checklist SHyMA</button>
       </form>}
