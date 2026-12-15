@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma, manifiestos } from '@prisma/client';
+import { Prisma, manifiestos, productos_materiales_UM } from '@prisma/client';
 import { EventsGateway } from './events.gateway';
 import { rastrearRecepcionOV } from './manifiestos.trazabilidad';
 import { PrismaService } from './prisma.service';
@@ -17,6 +17,7 @@ import {
   pesoEsperado,
 } from './manifiestos.logic';
 
+const camposProducto = { id_Produc_Mater: true, nombre_Producto: true, UM: true } as const;
 const tiposOperador = ['OPERADOR','CHOFER','CONDUCTOR','TRANSPORTISTA','OPERADOR_TRANSPORTE'];
 const filtroOperadores: Prisma.personasWhereInput = {
   OR: [
@@ -289,6 +290,59 @@ export class ManifiestosService {
     } };
   }
 
+  async registrarProducto(valor: unknown, unidad: unknown) {
+    const nombre = typeof valor === 'string' ? valor.trim().replace(/\s+/g, ' ') : '';
+    if (!nombre || nombre.length > 150)
+      throw new BadRequestException('Escribe el nombre del producto (máximo 150 caracteres).');
+    const UM = Object.values(productos_materiales_UM).find(u => u === unidad);
+    if (!UM) throw new BadRequestException('Selecciona una unidad de medida válida.');
+
+    return this.prisma.$transaction(async tx => {
+      // La misma clave que el alta de productos de I+D evita duplicados concurrentes.
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${nombre.toLocaleLowerCase('es-MX')}))::text`;
+      const existentes = await tx.productos_materiales.findMany({
+        where: { nombre_Producto: { equals: nombre, mode: 'insensitive' } },
+        select: camposProducto,
+        take: 2,
+      });
+      if (existentes.length > 1)
+        throw new ConflictException('Hay varios productos con ese nombre. Selecciona uno del catálogo.');
+      const producto = existentes[0];
+      if (producto) {
+        if (producto.UM !== UM)
+          throw new ConflictException(`El producto ya está registrado en ${producto.UM}. Revisa la unidad.`);
+        return { success: true, data: producto, creado: false };
+      }
+      const data = await tx.productos_materiales.create({
+        data: { nombre_Producto: nombre, UM },
+        select: camposProducto,
+      });
+      return { success: true, data, creado: true };
+    });
+  }
+
+  private async nombreResiduo(tx: Prisma.TransactionClient, body: Record<string, unknown>, actual?: string | null) {
+    const id = body.producto_residuo_id;
+    if (id === 'actual' && actual) return actual;
+    // Los formularios anteriores enviaban el nombre. Solo se conserva texto libre histórico sin cambios.
+    if (id == null && actual && (body.nombre_residuo == null || body.nombre_residuo === actual)) return actual;
+    const nombre = typeof body.nombre_residuo === 'string' ? body.nombre_residuo.trim() : '';
+    if (id == null && nombre) {
+      const producto = await tx.productos_materiales.findFirst({
+        where: { nombre_Producto: { equals: nombre, mode: 'insensitive' } },
+        select: { nombre_Producto: true },
+      });
+      if (producto) return producto.nombre_Producto;
+    } else if (typeof id === 'string' || typeof id === 'number') {
+      const producto = await tx.productos_materiales.findUnique({
+        where: { id_Produc_Mater: this.entero(id, 'Producto', true)! },
+        select: { nombre_Producto: true },
+      });
+      if (producto) return producto.nombre_Producto;
+    }
+    throw new BadRequestException('Selecciona un producto del catálogo como nombre del residuo.');
+  }
+
   async registrarCliente(valor: unknown, email?: unknown) {
     const nombre = typeof valor === 'string' ? valor.trim().replace(/\s+/g, ' ') : '';
     if (!nombre || nombre.length > 150)
@@ -360,7 +414,7 @@ export class ManifiestosService {
   }
 
   async catalogos(user: Usuario) {
-    const [operadores, ordenes, clientes] = await Promise.all([
+    const [operadores, ordenes, clientes, productos] = await Promise.all([
       this.prisma.personas.findMany({
         where: { ...filtroOperadores, estatus: 'ACTIVO' },
         select: camposOperador,
@@ -400,10 +454,15 @@ export class ManifiestosService {
         orderBy: { nombre: 'asc' },
         take: 500,
       }),
+      this.prisma.productos_materiales.findMany({
+        select: camposProducto,
+        orderBy: [{ nombre_Producto: 'asc' }, { id_Produc_Mater: 'asc' }],
+      }),
     ]);
     return {
       success: true,
       operadores,
+      productos,
       ordenes: user.area === 'seguridad'
         ? ordenes
         : ordenes.map((order) => ({
@@ -427,6 +486,7 @@ export class ManifiestosService {
       throw new BadRequestException('Un manifiesto sin orden de venta debe identificarse como GKN.');
     const values = this.datos(body);
     const item = await this.prisma.$transaction(async (tx) => {
+      values.nombre_residuo = await this.nombreResiduo(tx, body);
       if (ordenId)
         await tx.$queryRaw`SELECT id FROM crm_ordenes_venta WHERE id = ${ordenId} FOR UPDATE`;
       const orden = ordenId
@@ -493,13 +553,14 @@ export class ManifiestosService {
     const llegada = archivos.documento_llegada?.[0];
     this.validarPdf(documento);
     this.validarPdf(llegada);
-    this.validarCamposCompletos(values, esGkn);
     if (!ordenId && !esGkn)
       throw new BadRequestException('Un manifiesto completo sin orden de venta debe identificarse como GKN.');
     if (!ordenId && !clienteId)
       throw new BadRequestException('Selecciona el cliente registrado para poder enviarle el manifiesto después.');
 
     const item = await this.prisma.$transaction(async (tx) => {
+      values.nombre_residuo = await this.nombreResiduo(tx, body);
+      this.validarCamposCompletos(values, esGkn);
       if (ordenId)
         await tx.$queryRaw`SELECT id FROM crm_ordenes_venta WHERE id = ${ordenId} FOR UPDATE`;
       const orden = ordenId
@@ -589,6 +650,7 @@ export class ManifiestosService {
       await tx.$queryRaw`SELECT id FROM manifiestos WHERE id = ${id} FOR UPDATE`;
       const current = await this.obtener(tx, id);
       this.exigirEstado(current, 'PEDIDO');
+      values.nombre_residuo = await this.nombreResiduo(tx, body, current.nombre_residuo);
       const [operador, duplicate] = await Promise.all([
         this.validarOperador(tx, operadorId),
         tx.manifiestos.findFirst({ where: { no_Manifiesto: { equals: numero, mode: 'insensitive' }, id: { not: id } }, select: { id: true } }),
@@ -779,6 +841,7 @@ export class ManifiestosService {
       await tx.$queryRaw`SELECT id FROM manifiestos WHERE id = ${id} FOR UPDATE`;
       const current = await this.obtener(tx, id);
       this.exigirEstado(current, 'CORRECCION_DATOS');
+      values.nombre_residuo = await this.nombreResiduo(tx, body, current.nombre_residuo);
       const esGkn = Object.hasOwn(body, 'es_gkn')
         ? body.es_gkn === true || body.es_gkn === 'true'
         : current.es_gkn;

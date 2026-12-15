@@ -60,6 +60,12 @@ export class ManifiestosController {
     return this.service.catalogos(request.usuario);
   }
 
+  @Post('productos')
+  @Areas('seguridad')
+  registrarProducto(@Body('nombre') nombre: unknown, @Body('UM') unidad: unknown) {
+    return this.service.registrarProducto(nombre, unidad);
+  }
+
   @Post('clientes')
   @Areas('seguridad')
   registrarCliente(@Body('nombre') nombre: unknown, @Body('correo') correo: unknown) {
