@@ -98,13 +98,72 @@ async function upload(path: string, form: FormData) {
   return result;
 }
 
-function MetadataInputs({ manifest, operators, withAssignment = false, allowGknEdit = false, complete = false }: { manifest?: Manifest; operators: Person[]; withAssignment?: boolean; allowGknEdit?: boolean; complete?: boolean }) {
+function OperatorField({ operators, initialId, register }: {
+  operators: Person[];
+  initialId?: number;
+  register?: (nombre: string) => Promise<{ data: Person; creado: boolean }>;
+}) {
+  const [selected, setSelected] = useState(String(initialId ?? ''));
+  const [name, setName] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  async function save() {
+    if (!register || !name?.trim() || saving) return;
+    setSaving(true);
+    setError('');
+    try {
+      const { data, creado } = await register(name.trim());
+      setSelected(String(data.id_Persona));
+      setName(null);
+      setNotice(creado ? 'Operador registrado y seleccionado.' : 'El operador ya existía y quedó seleccionado.');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'No se pudo registrar al operador.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return <div className="space-y-2">
+    <label>Operador
+      <select required name="operador_id" value={name === null ? selected : ''}
+        onChange={e => { setSelected(e.target.value); setNotice(''); setName(null); setError(''); }}
+        className="field">
+        <option value="">Selecciona operador</option>
+        {operators.map(p => <option key={p.id_Persona} value={p.id_Persona}>{p.nombre} · {p.tipo_persona} · #{p.id_Persona}</option>)}
+      </select>
+    </label>
+    {register && (name === null
+      ? <button type="button" className="text-xs font-semibold text-cyan-300 hover:underline"
+          onClick={() => { setName(''); setNotice(''); }}>+ Registrar operador</button>
+      : <div className="space-y-2 rounded-lg border border-slate-700 bg-slate-950 p-3">
+          <label>Nombre completo
+            <input className="field" maxLength={150} value={name} disabled={saving}
+              onChange={e => setName(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void save(); } }} />
+          </label>
+          <p className="text-xs text-slate-400">Se guardará en el catálogo al confirmar el alta.</p>
+          {error && <p role="alert" className="text-xs text-red-300">{error}</p>}
+          <div className="flex flex-wrap gap-3 text-xs">
+            <button type="button" disabled={saving || !name.trim()} onClick={save}
+              className="rounded bg-cyan-700 px-3 py-2 font-semibold disabled:opacity-50">
+              {saving ? 'Guardando…' : 'Guardar y seleccionar'}
+            </button>
+            <button type="button" disabled={saving} onClick={() => { setName(null); setError(''); }}>Cancelar</button>
+          </div>
+        </div>)}
+    {notice && <p role="status" className="text-xs text-emerald-300">{notice}</p>}
+  </div>;
+}
+
+function MetadataInputs({ manifest, operators, register, withAssignment = false, allowGknEdit = false, complete = false }: { manifest?: Manifest; operators: Person[]; register?: React.ComponentProps<typeof OperatorField>['register']; withAssignment?: boolean; allowGknEdit?: boolean; complete?: boolean }) {
   const requiredFields = new Set(['razon_social_generadora', 'nombre_residuo', 'destino_autorizacion', 'destino_razon_social', 'linea_Produccion']);
   return <>
     {withAssignment && <div className="grid gap-3 sm:grid-cols-3">
       <label>No. manifiesto <input required name="no_Manifiesto" maxLength={100} defaultValue={manifest?.no_Manifiesto ?? ''} className="field" /></label>
       <label>Fecha de expedición <input required type="date" name="fecha_Expedicion" defaultValue={dateOnly(manifest?.fecha_Expedicion ?? new Date().toISOString())} className="field" /></label>
-      <label>Operador <select required name="operador_id" defaultValue={manifest?.operador?.id_Persona ?? ''} className="field"><option value="">Selecciona operador</option>{operators.map(p => <option key={p.id_Persona} value={p.id_Persona}>{p.nombre} · {p.tipo_persona}</option>)}</select></label>
+      <OperatorField operators={operators} initialId={manifest?.operador?.id_Persona} register={register} />
     </div>}
     {allowGknEdit && <label>Clasificación<select name="es_gkn" defaultValue={String(manifest?.es_gkn ?? false)} className="field"><option value="false">No es GKN</option><option value="true">Es GKN</option></select></label>}
     <div className="grid gap-3 sm:grid-cols-2">
@@ -297,6 +356,22 @@ export default function ManifiestosPage() {
     finally { setBusy(null); }
   };
 
+  const registerOperator = async (nombre: string) => {
+    setBusy(0);
+    try {
+      const result = await pedir('/api/manifiestos/operadores', { nombre });
+      const person: Person = result.data;
+      setCatalogs(c => ({
+        ...c,
+        operadores: [...c.operadores.filter(p => p.id_Persona !== person.id_Persona), person]
+          .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es')),
+      }));
+      return result;
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const createComplete = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const formElement = e.currentTarget;
@@ -417,7 +492,8 @@ export default function ManifiestosPage() {
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="sm:col-span-2">Orden de venta (opcional)<select name="orden_venta_id" className="field"><option value="">Sin OV · GKN independiente</option>{catalogs.ordenes.map(o => <option key={o.id} value={o.id}>{o.folio} · {o.cliente.nombre} · {o.cantidad} {o.unidad}</option>)}</select></label>
           <label className="sm:col-span-2">Cliente registrado<select name="cliente_id" className="field"><option value="">Se toma del cliente de la OV o selecciona uno</option>{catalogs.clientes.map(p => <option key={p.id_Persona} value={p.id_Persona}>{p.nombre}{p.crm_perfil_comercial?.correo ? ` · ${p.crm_perfil_comercial.correo}` : ' · sin correo'}</option>)}</select></label>
-          <MetadataInputs operators={catalogs.operadores} withAssignment allowGknEdit complete />
+          <MetadataInputs operators={catalogs.operadores} withAssignment allowGknEdit complete
+            register={area === 'seguridad' ? registerOperator : undefined} />
           <label>Peso previsto del material a recibir (kg, opcional)<input name="peso_pedido" type="number" min="0.0001" step="0.0001" className="field" /></label>
           <label>Peso de llegada (kg)<input required name="peso_llegada" type="number" min="0.0001" step="0.0001" className="field" /></label>
           <label>PDF del manifiesto (opcional)<input name="documento_manifiesto" type="file" accept="application/pdf,.pdf" className="field" /></label>
