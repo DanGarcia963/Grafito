@@ -2,9 +2,9 @@
 
 import { useRouter } from 'next/navigation';
 import { FormEvent, useState } from 'react';
-import { pedir } from '@/utils/api';
+import { API_URL, pedir } from '@/utils/api';
 
-type Area = 'produccion' | 'operador_tanques' | 'calidad' | 'id' | 'ventas' | 'crm_admin' | 'seguridad' | 'costos' | 'logistica' | 'almacen' | 'contaduria';
+type Area = 'operador' | 'produccion' | 'operador_tanques' | 'calidad' | 'id' | 'ventas' | 'crm_admin' | 'seguridad' | 'costos' | 'logistica' | 'almacen' | 'contaduria';
 
 export default function LoginPage() {
 const [area, setArea] = useState<Area>('produccion');
@@ -25,6 +25,7 @@ try {
   throw new Error('El servidor no devolvió un token de sesión. Revisa la respuesta de /api/auth/login.');
  }
  localStorage.setItem('sesion',JSON.stringify(sesion));window.dispatchEvent(new Event('sesion-cambiada'));
+ if(area==='operador'){localStorage.setItem('operadorApi',API_URL);window.location.assign('/operador/index.html');return;}
  router.push(area === 'seguridad' || area === 'contaduria' ? '/matriz' : area === 'calidad' ? '/calidad' : area === 'produccion' || area === 'operador_tanques' ? '/tanques' : area === 'ventas' || area === 'crm_admin' ? '/ventas-muestras' : area === 'costos' ? '/costos' : area === 'logistica' ? '/logistica-entregas' : area === 'almacen' ? '/manifiestos' : '/investigacion');
 } catch(e){setError(e instanceof Error?e.message:'No se pudo iniciar sesión');}
 
@@ -57,6 +58,7 @@ US Technologies </h1>
       <option value="costos">Costos · Precios objetivo</option>
       <option value="seguridad">Seguridad · SHyMA</option>
       <option value="logistica">Logística · Manifiestos</option>
+      <option value="operador">Operador · Recolecciones</option>
       <option value="almacen">Almacén · Manifiestos</option>
       <option value="contaduria">Contaduría · Matriz Legal y Manifiestos</option>
     </select>
@@ -87,6 +89,13 @@ US Technologies </h1>
       required
     />
 
+    {area==='operador' && <details className="mb-4 text-sm text-teal-800"><summary>Activar mi cuenta de operador</summary>
+      <p>Escribe arriba tu nueva contraseña (12 a 128 caracteres) y pega el código de Logística.</p>
+      <input id="invitacion" autoComplete="off" placeholder="Código de activación" className="border p-2 w-full" />
+      <button type="button" className="p-2 font-bold" onClick={async()=>{
+        try{const {usuario}=await pedir('/api/auth/operador/activar',{codigo:(document.getElementById('invitacion') as HTMLInputElement).value.trim(),password});setUsuario(usuario);setError('Cuenta activada. Tu usuario es '+usuario+'. Pulsa Entrar.');}
+        catch(err){setError(err instanceof Error?err.message:'Revisa tu invitación');}
+      }}>Activar cuenta</button></details>}
     {error && (
       <p className="text-sm text-red-600 mb-4">
         {error}

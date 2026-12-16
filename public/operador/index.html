@@ -1,0 +1,18 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>UST · Recolecciones</title>
+<style>
+[hidden]{display:none!important}*{box-sizing:border-box}body{margin:0;background:#edf3f5;color:#15354a;font:16px/1.45 system-ui}header{background:#0d3142;color:white}main,header>div{max-width:760px;margin:auto;padding:18px}header>div,.row{display:flex;align-items:center;justify-content:space-between;gap:9px;flex-wrap:wrap}
+section,dialog{padding:20px;background:white;border-radius:18px;border:1px solid #d2e0e4;margin:14px 0;box-shadow:0 4px 16px #183a4808}h1,h2,h3,p{margin:6px 0 12px}h1{font-size:26px}h2{font-size:20px}small,label{font-size:14px}strong{letter-spacing:.04em}
+button,summary,.file{cursor:pointer;font:600 14px system-ui;color:#075d60;background:#e1f3f0;border:0;border-radius:11px;padding:14px;display:inline-block;text-align:center}button:disabled{opacity:.5;cursor:default}.go{background:#006963;color:white;width:100%;margin-top:14px}input:not([type=checkbox]){width:100%;padding:12px;border:1px solid #abc2c8;border-radius:9px;font-size:16px;margin:5px 0}input[type=checkbox]{width:20px;height:20px;vertical-align:middle}canvas{width:100%;height:auto;border:1px dashed #548a96;border-radius:10px;touch-action:none;background:white;margin:10px 0}dialog{width:min(96%,650px);max-height:95dvh;margin:auto}dialog::backdrop{background:#0a2437dd}.tag,#status{font-size:14px;background:#fff1cf;color:#755019;padding:9px;border-radius:9px}.ok{background:#def6ec;color:#006554}dl{display:grid;grid-template-columns:42% 58%;font-size:14px}dd,dt{margin:0;padding:6px;border-bottom:1px solid #e5edef;overflow-wrap:anywhere}dt{color:#506577}img{max-width:190px;display:block}#msg{color:#a03513}details{margin:12px 0}legend{font-weight:600}#status{overflow-wrap:anywhere}
+@media print{header,button,summary,#status,.tools{display:none}section{break-inside:avoid}}
+</style></head><body>
+<header><div><strong>UST &nbsp; / &nbsp; OPERADOR</strong><button id="salir">Salir</button></div></header>
+<main><div class="row"><h1>Mis recolecciones</h1><button id="sync">Sincronizar</button></div>
+<p id="status" role="status">Abriendo viajes…</p><div class="row tools"><span id="nombre"></span><button id="perfil">Mi firma</button></div>
+<div id="lista"></div><small>Antes de salir, sincroniza con internet. Conserva este navegador y la sesión hasta que desaparezcan los pendientes. El PDF de recolección es de control interno.</small></main>
+<dialog id="panel"><h2 id="titulo"></h2><div id="documento"></div>
+<div id="persona"><label>Nombre del responsable<input id="responsable" maxlength="150" autocomplete="off"></label><label>Cargo<input id="cargo" maxlength="100" autocomplete="off"></label></div>
+<p id="declaracion"></p><div class="row"><button id="usar">Usar mi firma</button><label class="file">Importar PNG<input hidden type="file" id="png" accept="image/png"></label><button id="limpiar">Limpiar</button></div>
+<canvas width="480" height="144" id="pad" aria-label="Dibuja tu firma"></canvas><br><label><input type="checkbox" id="acepto"> <span id="consentimiento"></span></label>
+<p id="msg" role="alert"></p><button class="go" id="guardar">Confirmar firma</button><div class="row"><button id="cerrar">Cancelar</button><button id="borrar">Eliminar mi firma guardada</button></div></dialog>
+<script src="./viajes.js"></script></body></html>
