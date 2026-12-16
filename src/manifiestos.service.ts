@@ -691,6 +691,14 @@ export class ManifiestosService {
       await tx.$queryRaw`SELECT id FROM manifiestos WHERE id = ${id} FOR UPDATE`;
       const current = await this.obtener(tx, id);
       this.exigirEstado(current, 'RECOLECCION');
+      if (!current.es_gkn) {
+        const faltantes: string[] = [];
+        if (!current.no_Manifiesto?.trim()) faltantes.push('número de manifiesto');
+        if (current.fecha_Expedicion == null) faltantes.push('fecha de expedición');
+        if (current.operador_id == null) faltantes.push('operador');
+        if (faltantes.length)
+          throw new BadRequestException(`Para recibir el manifiesto completa: ${faltantes.join(', ')}.`);
+      }
       const updated = await tx.manifiestos.update({
         where: { id },
         data: { estado: 'PESAJE', fecha_recepcion_almacen: new Date() },
