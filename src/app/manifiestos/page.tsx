@@ -542,16 +542,6 @@ export default function ManifiestosPage() {
     {error && <p role="alert" className="mb-4 rounded-lg border border-red-900 bg-red-950/70 p-3 text-sm text-red-200">{error}</p>}
     {notice && <p role="status" className="mb-4 rounded-lg border border-emerald-900 bg-emerald-950/50 p-3 text-sm text-emerald-200">{notice}</p>}
 
-    {area==='logistica' && <details className="mb-4 rounded-lg border border-teal-800 p-3"><summary>Crear cuenta de operador</summary>
-      <form className="flex flex-wrap gap-2 py-3" onSubmit={async e=>{e.preventDefault();setError('');setNotice('');
-        const form=e.currentTarget,datos=new FormData(form),id=datos.get('persona'),password=datos.get('password');
-        if(password!==datos.get('confirmacion')){setError('Las contraseñas no coinciden.');return;}
-        try{const r=await pedir('/api/operador/cuentas/'+id,{password});form.reset();setNotice('Cuenta creada. Usuario: '+r.usuario+'. Ya puede entrar en Operador · Recolecciones con su contraseña.');}
-        catch(err){setError(err instanceof Error?err.message:'No se pudo crear la cuenta');}
-      }}><select className="bg-slate-900 p-2" required name="persona" defaultValue=""><option value="">Selecciona operador</option>{catalogs.operadores.map(p=><option key={p.id_Persona} value={p.id_Persona}>{p.nombre}</option>)}</select>
-      <label>Contraseña (12 a 128 caracteres)<input name="password" required type="password" minLength={12} maxLength={128} autoComplete="new-password" className="block rounded bg-slate-900 p-2"/></label>
-      <label>Confirmar contraseña<input name="confirmacion" required type="password" minLength={12} maxLength={128} autoComplete="new-password" className="block rounded bg-slate-900 p-2"/></label>
-      <button className="rounded bg-teal-800 p-2">Crear cuenta</button></form></details>}
     {area === 'seguridad' && <div className="mb-5 flex flex-wrap gap-3">
       <button type="button" onClick={() => setModal({ tipo: 'crear' })} className="rounded-lg border border-cyan-800 bg-cyan-950/60 px-4 py-3 text-left text-sm font-semibold text-cyan-200 hover:bg-cyan-900/60">+ Crear solicitud para Recolección</button>
       <button type="button" onClick={() => setModal({ tipo: 'completo' })} className="rounded-lg border border-violet-800 bg-violet-950/60 px-4 py-3 text-left text-sm font-semibold text-violet-200 hover:bg-violet-900/60">+ Registrar manifiesto completo</button>
