@@ -1,7 +1,26 @@
 'use client';
 import {useRef,useState,useEffect} from 'react';
 import {API_URL,apiFetch} from '@/utils/api';
-const campos:Record<string,string>={"registro_ambiental":"Registro ambiental","domicilio_generador":"Domicilio del generador","municipio":"Municipio o delegación","telefono_generador":"Teléfono del generador","estado":"Estado del generador","cretib":"Características CRETIB del residuo 1","capacidad_1":"Capacidad 1 (con unidad)","tipo_1":"Tipo de envase 1","cantidad_1":"Cantidad declarada 1","unidad_1":"Unidad 1","residuo_2":"Residuo 2 y CRETIB","capacidad_2":"Capacidad 2 (con unidad)","tipo_2":"Tipo de envase 2","cantidad_2":"Cantidad declarada 2","unidad_2":"Unidad 2","residuo_3":"Residuo 3 y CRETIB","capacidad_3":"Capacidad 3 (con unidad)","tipo_3":"Tipo de envase 3","cantidad_3":"Cantidad declarada 3","unidad_3":"Unidad 3","instrucciones":"Instrucciones especiales","domicilio_transportista":"Domicilio del transportista","telefono_transportista":"Teléfono del transportista","fecha_embarque":"Fecha de embarque","ruta":"Ruta","vehiculo":"Tipo de vehículo","direccion_destinatario":"Dirección del destinatario"};
+const campos:Record<string,string>={"registro_ambiental":"Registro ambiental","domicilio_generador":"Domicilio del generador","municipio":"Municipio o delegación","telefono_generador":"Teléfono del generador","estado":"Estado del generador","cretib":"Características CRETIB del residuo 1","capacidad_1":"Capacidad 1 (con unidad)","tipo_1":"Tipo de envase 1","cantidad_1":"Cantidad declarada 1","unidad_1":"Unidad 1","residuo_2":"Residuo 2 y CRETIB","capacidad_2":"Capacidad 2 (con unidad)","tipo_2":"Tipo de envase 2","cantidad_2":"Cantidad declarada 2","unidad_2":"Unidad 2","residuo_3":"Residuo 3 y CRETIB","capacidad_3":"Capacidad 3 (con unidad)","tipo_3":"Tipo de envase 3","cantidad_3":"Cantidad declarada 3","unidad_3":"Unidad 3","domicilio_transportista":"Domicilio del transportista","telefono_transportista":"Teléfono del transportista","fecha_embarque":"Fecha de embarque","ruta":"Ruta","vehiculo":"Tipo de vehículo"};
+export type DatosFijosUST = {
+  destino_razon_social: string;
+  destino_autorizacion: string;
+  formato_ust: { direccion_destinatario: string; instrucciones: string };
+};
+
+export function DestinatarioUST({ datos }: { datos?: DatosFijosUST }) {
+  if (!datos) return null;
+  return <section className="space-y-2 rounded-lg border border-teal-900 bg-teal-950/30 p-3 text-xs sm:col-span-2">
+    <h3 className="font-semibold text-teal-200">Destinatario e instrucciones · Datos automáticos</h3>
+    <dl className="grid gap-2 text-slate-200 sm:grid-cols-2">
+      <div><dt className="text-slate-400">Razón social</dt><dd>{datos.destino_razon_social}</dd></div>
+      <div><dt className="text-slate-400">Autorización SEMARNAT</dt><dd>{datos.destino_autorizacion}</dd></div>
+      <div className="sm:col-span-2"><dt className="text-slate-400">Dirección</dt><dd>{datos.formato_ust.direccion_destinatario}</dd></div>
+      <div className="sm:col-span-2"><dt className="text-slate-400">Instrucciones especiales</dt><dd>{datos.formato_ust.instrucciones}</dd></div>
+    </dl>
+  </section>;
+}
+
 export function CamposUST({datos,peso}:{datos?:Record<string,string>;peso?:string|null}){
  return <details open className="rounded-lg border border-teal-800 p-3">
   <summary className="cursor-pointer text-teal-200">Formato UST · Generador, envases y ruta</summary>

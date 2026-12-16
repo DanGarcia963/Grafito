@@ -1,4 +1,5 @@
 import { especificacionesValidas } from '../inventario/especificaciones.logic';
+import { DATOS_FIJOS_UST } from '../manifiestos.emision';
 import {
   crearOrdenProduccion,
   existencias,
@@ -2193,6 +2194,7 @@ export class CrmService {
       });
       const manifiesto = await tx.manifiestos.create({
         data: {
+          ...DATOS_FIJOS_UST,
           orden_venta_id: actualizada.id,
           cliente_id: actualizada.persona_id,
           estado: 'PEDIDO',

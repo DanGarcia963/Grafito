@@ -1,10 +1,12 @@
 import { ficha, trazo } from './operador.controller';
 import { createHash, randomUUID } from 'node:crypto';
 import { camposUST, pdfRecoleccion, type Datos, type Firma } from './recoleccion.pdf';
+import { DATOS_FIJOS_UST, DESTINO_UST, FORMATO_FIJO_UST, siguienteFolio, siglasGeneradora } from './manifiestos.emision';
 type RegistroUST={operador:Firma;generador:Firma;pdf:Uint8Array;huella:string;version:string;datos:Datos};
 function formatoUST(body:Record<string,unknown>, previo:Prisma.JsonValue={}):Datos {
- const d={...((previo||{}) as Datos)};
+ const d: Datos = { ...((previo || {}) as Datos), ...FORMATO_FIJO_UST };
  for(const k of [...Object.keys(camposUST),'observaciones']){
+  if (Object.hasOwn(FORMATO_FIJO_UST, k)) continue;
   const value=body['ust_'+k];if(typeof value!=='string')continue;
   const v=value.trim();
   if(v.length>180)throw new BadRequestException('El campo '+k+' supera 180 caracteres.');
@@ -50,15 +52,12 @@ const camposOperador = { id_Persona: true, nombre: true, tipo_persona: true } as
 
 type Archivo = Express.Multer.File;
 const longitud = {
-  no_Manifiesto: 100,
   razon_social_generadora: 200,
   nombre_residuo: 200,
   transportista: 200,
   transportista_autorizacion: 100,
   transportista_placas: 40,
   transportista_registro_sct: 80,
-  destino_autorizacion: 100,
-  destino_razon_social: 200,
   linea_Produccion: 80,
   numero_compra: 100,
 } as const;
@@ -139,11 +138,11 @@ export class ManifiestosService {
       if (Object.hasOwn(body, key))
         result[key] = this.texto(body[key], longitud[key], key);
     }
-    return result;
+    return { ...result, ...DESTINO_UST };
   }
 
   private validarCamposCompletos(
-    values: Partial<Record<CampoDatos, string | null>>,
+    values: Partial<Record<CampoDatos, string | null>> & typeof DESTINO_UST,
     esGkn: boolean,
   ) {
     const required: [string | null | undefined, string][] = [
@@ -170,6 +169,18 @@ export class ManifiestosService {
     const item = await tx.manifiestos.findUnique({ where: { id } });
     if (!item) throw new NotFoundException('Manifiesto no encontrado.');
     return item;
+  }
+
+  private async pedidoDeOrden(tx: Prisma.TransactionClient, ordenId: number) {
+    // Logística también podría estar numerando la misma tarjeta desde /asignar.
+    await tx.$queryRaw`SELECT id FROM manifiestos WHERE orden_venta_id = ${ordenId} FOR UPDATE`;
+    const existente = await tx.manifiestos.findFirst({
+      where: { orden_venta_id: ordenId },
+      select: { id: true, estado: true, no_Manifiesto: true },
+    });
+    if (existente && existente.estado !== 'PEDIDO')
+      throw new ConflictException('La orden de venta ya tiene un manifiesto en proceso.');
+    return existente;
   }
 
   private async auditar(
@@ -484,6 +495,7 @@ export class ManifiestosService {
     ]);
     return {
       success: true,
+      datos_fijos_ust: DATOS_FIJOS_UST,
       operadores,
       productos,
       ordenes: user.area === 'seguridad'
@@ -528,18 +540,18 @@ export class ManifiestosService {
         });
         if (!cliente) throw new NotFoundException('Cliente no encontrado o inactivo.');
       }
-      const existente = orden
-        ? await tx.manifiestos.findFirst({ where: { orden_venta_id: orden.id } })
-        : null;
-      if (existente && existente.estado !== 'PEDIDO')
-        throw new ConflictException('La orden de venta ya tiene un manifiesto en proceso.');
+      const existente = orden ? await this.pedidoDeOrden(tx, orden.id) : null;
+      const generadora = values.razon_social_generadora ?? orden?.cliente.nombre ?? (esGkn ? 'GKN' : null);
+      // GKN pasa directo a Recolección. Los demás pedidos se numeran al asignar operador.
+      const numero = existente?.no_Manifiesto ?? (esGkn ? await siguienteFolio(tx, generadora) : null);
       const data: Prisma.manifiestosUncheckedCreateInput = {
+        ...DATOS_FIJOS_UST,
+        no_Manifiesto: numero,
         estado: esGkn ? 'RECOLECCION' : 'PEDIDO',
         es_gkn: esGkn,
         ...(orden ? { orden_venta_id: orden.id, cliente_id: orden.persona_id } : {}),
         ...(!orden && clienteId ? { cliente_id: clienteId } : {}),
-        razon_social_generadora:
-          values.razon_social_generadora ?? orden?.cliente.nombre ?? null,
+        razon_social_generadora: generadora,
         nombre_residuo: values.nombre_residuo ?? null,
         numero_compra: values.numero_compra ?? orden?.orden_cliente ?? null,
         peso_pedido: this.decimal(body.peso_pedido, 'Peso del pedido', false),
@@ -550,12 +562,15 @@ export class ManifiestosService {
         : await tx.manifiestos.create({ data });
       await this.auditar(tx, created, existente?.estado ?? null, esGkn ? 'CREADO_PARA_RECOLECCION' : 'PEDIDO_ACTUALIZADO', user, {
         es_gkn: esGkn,
+        no_Manifiesto: numero,
         orden_venta_id: orden?.id ?? null,
       });
       return created;
     });
     this.notificar(item.id);
-    return { success: true, data: item, mensaje: 'Solicitud creada y asignada a Recolección.' };
+    return { success: true, data: item, mensaje: item.no_Manifiesto
+      ? `Manifiesto ${item.no_Manifiesto} enviado a Recolección.`
+      : 'Pedido guardado. El folio se asignará cuando Logística lo envíe a Recolección.' };
   }
 
   async crearCompleto(
@@ -570,7 +585,6 @@ export class ManifiestosService {
     const ordenId = this.entero(body.orden_venta_id, 'Orden de venta');
     const clienteId = this.entero(body.cliente_id, 'Cliente');
     const operadorId = this.entero(body.operador_id, 'Operador', true)!;
-    const numero = this.texto(body.no_Manifiesto, longitud.no_Manifiesto, 'No. manifiesto', true)!;
     const fecha = this.fecha(body.fecha_Expedicion, 'Fecha de expedición');
     const pesoLlegada = this.decimal(body.peso_llegada, 'Peso de llegada')!;
     const pesoPedidoIngresado = this.decimal(body.peso_pedido, 'Peso del pedido', false);
@@ -608,19 +622,7 @@ export class ManifiestosService {
       const operador = await this.validarOperador(tx, operadorId);
       if (!operador) throw new NotFoundException('Operador no encontrado o inactivo.');
 
-      const existente = orden
-        ? await tx.manifiestos.findFirst({ where: { orden_venta_id: orden.id } })
-        : null;
-      if (existente && existente.estado !== 'PEDIDO')
-        throw new ConflictException('La orden de venta ya tiene un manifiesto en proceso.');
-      const duplicado = await tx.manifiestos.findFirst({
-        where: {
-          no_Manifiesto: { equals: numero, mode: 'insensitive' },
-          ...(existente ? { id: { not: existente.id } } : {}),
-        },
-        select: { id: true },
-      });
-      if (duplicado) throw new ConflictException('El número de manifiesto ya está asignado.');
+      const existente = orden ? await this.pedidoDeOrden(tx, orden.id) : null;
 
       const esperado = pesoEsperado(
         pesoPedidoIngresado,
@@ -629,6 +631,7 @@ export class ManifiestosService {
       if (esperado && !pesoEnRango(esperado, pesoLlegada))
         throw new BadRequestException('El peso de llegada difiere más de 500 kg del peso del pedido. Usa el flujo de pesaje para revisarlo.');
 
+      const numero = existente?.no_Manifiesto ?? await siguienteFolio(tx, values.razon_social_generadora);
       const data: Prisma.manifiestosUncheckedCreateInput = {
         formato_ust: formatoUST(body),
         fecha_Expedicion: fecha,
@@ -660,6 +663,7 @@ export class ManifiestosService {
         ? await tx.manifiestos.update({ where: { id: existente.id }, data })
         : await tx.manifiestos.create({ data });
       await this.auditar(tx, created, existente?.estado ?? null, 'REGISTRO_COMPLETO_POR_SHYMA', user, {
+        no_Manifiesto: numero,
         orden_venta_id: orden?.id ?? null,
         destino,
         documento_manifiesto: Boolean(documento),
@@ -673,11 +677,10 @@ export class ManifiestosService {
       CONTADURIA: 'Manifiesto registrado y enviado a Contaduría para firma.',
       RESGUARDO: 'Manifiesto enviado directamente a Resguardo. Falta confirmar el PDF final.',
     };
-    return { success: true, data: item, mensaje: mensajes[destino] };
+    return { success: true, data: item, mensaje: `Folio ${item.no_Manifiesto}. ${mensajes[destino]}` };
   }
 
   async asignar(id: number, body: Record<string, unknown>, user: Usuario) {
-    const numero = this.texto(body.no_Manifiesto, longitud.no_Manifiesto, 'No. manifiesto', true)!;
     const fecha = this.fecha(body.fecha_Expedicion, 'Fecha de expedición');
     const operadorId = this.entero(body.operador_id, 'Operador', true)!;
     const values = this.datos(body);
@@ -686,12 +689,9 @@ export class ManifiestosService {
       const current = await this.obtener(tx, id);
       this.exigirEstado(current, 'PEDIDO');
       values.nombre_residuo = await this.nombreResiduo(tx, body, current.nombre_residuo);
-      const [operador, duplicate] = await Promise.all([
-        this.validarOperador(tx, operadorId),
-        tx.manifiestos.findFirst({ where: { no_Manifiesto: { equals: numero, mode: 'insensitive' }, id: { not: id } }, select: { id: true } }),
-      ]);
-      if (!operador) throw new NotFoundException('Operador no encontrado o inactivo.');
-      if (duplicate) throw new ConflictException('El número de manifiesto ya está asignado.');
+      await this.validarOperador(tx, operadorId);
+      values.razon_social_generadora ??= current.razon_social_generadora;
+      const numero = current.no_Manifiesto ?? await siguienteFolio(tx, values.razon_social_generadora);
       const updated = await tx.manifiestos.update({
         where: { id },
         data: {
@@ -708,7 +708,7 @@ export class ManifiestosService {
       return updated;
     });
     this.notificar(id);
-    return { success: true, data: item };
+    return { success: true, data: item, mensaje: `Manifiesto ${item.no_Manifiesto} enviado a Recolección.` };
   }
 
   async recibir(id: number, user: Usuario) {
@@ -754,7 +754,13 @@ export class ManifiestosService {
       const updated = await tx.manifiestos.update({
         where: { id },
         data: {
-          formato_ust: formatoUST({ust_observaciones:body.ust_observaciones},current.formato_ust),
+          // Las observaciones de recepción no pueden alterar los campos ya firmados.
+          formato_ust: {
+            ...(current.formato_ust as Datos),
+            ...(typeof body.ust_observaciones === 'string'
+              ? { observaciones: this.texto(body.ust_observaciones, 180, 'Observaciones') ?? '' }
+              : {}),
+          },
           peso_llegada: peso,
           ...(file ? {
             documento_llegada_nombre: this.nombreArchivo(file.originalname),
@@ -894,6 +900,10 @@ export class ManifiestosService {
         throw new BadRequestException('Un manifiesto sin OV debe conservar la clasificación GKN.');
       const formato_ust=formatoUST(body,current.formato_ust);
       const merged = { ...current, ...values, es_gkn: esGkn, formato_ust };
+      if (current.no_Manifiesto && /^\d{3}[A-Z]{3}$/.test(current.no_Manifiesto) &&
+          current.razon_social_generadora !== merged.razon_social_generadora &&
+          !current.no_Manifiesto.endsWith(siglasGeneradora(merged.razon_social_generadora)))
+        throw new BadRequestException('La corrección debe conservar las siglas de la empresa del folio emitido.');
       const required: [string | null, string][] = [
         [merged.razon_social_generadora, 'Razón social de la empresa generadora'],
         [merged.nombre_residuo, 'Nombre del residuo'],
