@@ -1,5 +1,5 @@
 import { Controller, Get, Post, Body, Req, Param, ParseIntPipe, UseGuards, Header, StreamableFile, BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, scryptSync } from 'node:crypto';
 import type { Prisma, manifiestos } from '@prisma/client';
 import { AuthGuard, Areas } from './auth/auth.guard';
 import type { Usuario } from './auth/auth.service';
@@ -41,15 +41,17 @@ const include={operador:{select:{nombre:true}}};
 @Areas('operador')
 export class OperadorController {
  constructor(private db:PrismaService,private eventos:EventsGateway){}
- @Post('invitar/:id') @Areas('logistica')
- async invitar(@Param('id',ParseIntPipe) id:number,@Req() req:R){
-  const codigo=randomBytes(20).toString('hex');
-  const n=await this.db.$executeRaw`insert into operador_accesos(persona_id,invitacion,vence,invitado_por)
-   select "id_Persona",${sha(codigo)},now()+interval '24 hours',${req.usuario.personaId}
+ @Post('cuentas/:id') @Areas('logistica')
+ async crearCuenta(@Param('id',ParseIntPipe) id:number,@Req() req:R,@Body('password') password:unknown){
+  if(typeof password!=='string'||password.trim().length<12||password.length>128)
+   throw new BadRequestException('Usa una contraseña de 12 a 128 caracteres.');
+  const salt=randomBytes(16).toString('hex'), hash=scryptSync(password,salt,64).toString('hex');
+  const n=await this.db.$executeRaw`insert into operador_accesos(persona_id,salt,hash,invitado_por)
+   select "id_Persona",${salt},${hash},${req.usuario.personaId}
    from personas where "id_Persona"=${id} and estatus='ACTIVO' and (upper(tipo_persona) in ('OPERADOR','CHOFER','CONDUCTOR','TRANSPORTISTA','OPERADOR_TRANSPORTE') or exists(select 1 from manifiestos where operador_id=${id}))
-   on conflict(persona_id) do update set invitacion=excluded.invitacion,vence=excluded.vence,invitado_por=excluded.invitado_por where operador_accesos.hash is null`;
+   on conflict(persona_id) do update set salt=excluded.salt,hash=excluded.hash,invitacion=null,vence=null,invitado_por=excluded.invitado_por where operador_accesos.hash is null`;
   if(!n)throw new ConflictException('Cuenta ya activa u operador no disponible.');
-  return {codigo,usuario:'op-'+id};
+  return {usuario:'op-'+id};
  }
  private async cuenta(u:Usuario){
   const [c]=await this.db.$queryRaw<{firma:string|null;nombre:string}[]>`select firma,nombre from operador_accesos join personas on "id_Persona"=persona_id where persona_id=${u.personaId} and hash is not null and estatus='ACTIVO'`;
