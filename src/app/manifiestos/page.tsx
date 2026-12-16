@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type FormEvent } from 'react';
-import {CamposUST,FirmaUST,VisorUST} from './FormatoUST';
+import { CamposUST, DestinatarioUST, FirmaUST, VisorUST, type DatosFijosUST } from './FormatoUST';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowDownToLine, CheckCircle2, ClipboardCheck, FileText, Mail, RefreshCw, Truck } from 'lucide-react';
@@ -32,7 +32,7 @@ type Manifest = {
   cliente?: Client | null; orden_venta?: Order | null; eventos: EventItem[];
 };
 type Product = { id_Produc_Mater: number; nombre_Producto: string; UM: string };
-type Catalogs = { productos: Product[]; operadores: Person[]; clientes: Client[]; ordenes: Omit<Order, 'estado' | 'tipo_venta' | 'materiales_recibidos'>[] };
+type Catalogs = { datos_fijos_ust?: DatosFijosUST; productos: Product[]; operadores: Person[]; clientes: Client[]; ordenes: Omit<Order, 'estado' | 'tipo_venta' | 'materiales_recibidos'>[] };
 type ManifestModal = { version?:number; tipo: 'pdf' | 'firmaUST' | 'crear' | 'completo' | 'asignar' | 'pesaje' | 'verificar' | 'corregir' | 'resguardo'; manifest?: Manifest };
 type Trace = {
   valida: boolean; ambigua: boolean; directa: boolean; por_consumo: boolean;
@@ -45,7 +45,7 @@ type Trace = {
 };
 
 const stages: { id: Stage; label: string; area: string; hint: string }[] = [
-  { id: 'PEDIDO', label: 'Pedido', area: 'Logística', hint: 'Asigna número de manifiesto y operador.' },
+  { id: 'PEDIDO', label: 'Pedido', area: 'Logística', hint: 'Asigna operador. El folio se genera al enviar.' },
   { id: 'RECOLECCION', label: 'Recolección', area: 'Operador / GKN externo', hint: 'Firmas de entrega y transporte. Almacén recibe GKN externo.' },
   { id: 'EN_TRANSITO', label: 'En tránsito', area: 'Almacén', hint: 'Confirma la llegada a planta.' },
   { id: 'PESAJE', label: 'Pesaje', area: 'Almacén', hint: 'Registra el peso real y el documento de llegada.' },
@@ -90,8 +90,6 @@ const metadataFields = [
   ['transportista_autorizacion', 'Autorización SEMARNAT del transportista'],
   ['transportista_placas', 'Placas'],
   ['transportista_registro_sct', 'Registro SCT'],
-  ['destino_autorizacion', 'Autorización SEMARNAT del destino'],
-  ['destino_razon_social', 'Razón social del destino'],
   ['linea_Produccion', 'Línea de producción'],
   ['numero_compra', 'No. de compra'],
 ] as const;
@@ -250,28 +248,41 @@ function ProductField({ products, current, register }: {
   return <CatalogField kind="Producto" required options={options} initialId={initialId} register={register} />;
 }
 
-function MetadataInputs({ manifest, operators, register, products, registerProduct, withAssignment = false, allowGknEdit = false, complete = false }: { products: Product[]; registerProduct?: RegisterEntry<Product>; manifest?: Manifest; operators: Person[]; register?: RegisterEntry<Person>; withAssignment?: boolean; allowGknEdit?: boolean; complete?: boolean }) {
-  const requiredFields = new Set(['razon_social_generadora', 'nombre_residuo', 'destino_autorizacion', 'destino_razon_social', 'linea_Produccion']);
-  return <>
+function MetadataInputs({ manifest, catalogs, register, registerProduct, withAssignment = false, allowGknEdit = false, complete = false }: {
+  catalogs: Catalogs; registerProduct?: RegisterEntry<Product>; manifest?: Manifest; register?: RegisterEntry<Person>;
+  withAssignment?: boolean; allowGknEdit?: boolean; complete?: boolean;
+}) {
+  const [generadora, setGeneradora] = useState(manifest?.razon_social_generadora ?? '');
+  const siglas = generadora.normalize('NFD').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3);
+  return <div className="space-y-4 sm:col-span-2">
     {withAssignment && <div className="grid gap-3 sm:grid-cols-3">
-      <label>No. manifiesto <input required name="no_Manifiesto" maxLength={100} defaultValue={manifest?.no_Manifiesto ?? ''} className="field" /></label>
+      <div className="rounded-lg border border-cyan-900 bg-cyan-950/30 p-3 text-xs text-slate-300">
+        <p className="font-semibold text-cyan-200" aria-live="polite">No. de manifiesto · {manifest?.no_Manifiesto || (siglas.length === 3 ? '###' + siglas : 'Automático')}</p>
+        {!manifest?.no_Manifiesto && <p className="mt-1">{siglas.length === 3
+          ? 'El sistema asigna el consecutivo de tres dígitos al guardar.'
+          : 'Las siglas se toman de las primeras tres letras de la razón social generadora.'}</p>}
+      </div>
       <label>Fecha de expedición <input required type="date" name="fecha_Expedicion" defaultValue={dateOnly(manifest?.fecha_Expedicion ?? new Date().toISOString())} className="field" /></label>
-      <CatalogField kind="Operador" required options={operators.map(p => ({
+      <CatalogField kind="Operador" required options={catalogs.operadores.map(p => ({
         id: p.id_Persona, label: [p.nombre, p.tipo_persona, '#' + p.id_Persona].join(' · '),
       }))} initialId={manifest?.operador?.id_Persona} register={register} />
     </div>}
-    {allowGknEdit && <label>Clasificación<select name="es_gkn" defaultValue={String(manifest?.es_gkn ?? false)} className="field"><option value="false">No es GKN</option><option value="true">Es GKN</option></select></label>}
+    {allowGknEdit && <label className="block">Clasificación<select name="es_gkn" defaultValue={String(manifest?.es_gkn ?? false)} className="field"><option value="false">No es GKN</option><option value="true">Es GKN</option></select></label>}
     <div className="grid gap-3 sm:grid-cols-2">
       {metadataFields.map(([key, label]) => {
-        if (key === 'nombre_residuo') return <ProductField key={key} products={products}
+        if (key === 'razon_social_generadora') return <label key={key}>{label}
+          <input name={key} required maxLength={200} value={generadora} onChange={e => setGeneradora(e.target.value)} className="field" />
+        </label>;
+        if (key === 'nombre_residuo') return <ProductField key={key} products={catalogs.productos}
           current={manifest?.nombre_residuo} register={registerProduct} />;
         if (manifest?.es_gkn && !allowGknEdit && (key === 'transportista' || key.startsWith('transportista_'))) return null;
-        return <label key={key}>{label}<input name={key} required={complete && requiredFields.has(key)} maxLength={key === 'transportista_placas' ? 40 : 200} defaultValue={asText(manifest?.[key])} className="field" /></label>;
+        return <label key={key}>{label}<input name={key} required={complete && key === 'linea_Produccion'} maxLength={key === 'transportista_placas' ? 40 : 200} defaultValue={asText(manifest?.[key])} className="field" /></label>;
       })}
     </div>
+    <DestinatarioUST datos={catalogs.datos_fijos_ust} />
     {!manifest?.es_gkn && <CamposUST datos={manifest?.formato_ust} peso={manifest?.peso_pedido}/>}
     {!withAssignment&&manifest?.firmas_ust&&<p className="text-sm text-amber-300">Si cambias datos firmados, se archivará el original y se solicitarán de nuevo las dos firmas sin repetir el traslado.</p>}
-  </>;
+  </div>;
 }
 
 function ChecklistInputs({ manifest, trazabilidad, consultando, errorTraza }: {
@@ -357,7 +368,7 @@ export default function ManifiestosPage() {
       pedir('/api/manifiestos/catalogos', undefined, 'GET'),
     ]);
     setManifests(m.data ?? []);
-    setCatalogs({ productos: c.productos ?? [], operadores: c.operadores ?? [], clientes: c.clientes ?? [], ordenes: c.ordenes ?? [] });
+    setCatalogs({ datos_fijos_ust: c.datos_fijos_ust, productos: c.productos ?? [], operadores: c.operadores ?? [], clientes: c.clientes ?? [], ordenes: c.ordenes ?? [] });
   }, []);
 
   useEffect(() => {
@@ -582,7 +593,7 @@ export default function ManifiestosPage() {
               {m.documento_llegada_nombre && <button onClick={() => void download(m.id, 'llegada', m.documento_llegada_nombre!)} className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-slate-700 px-2 py-1.5 text-[11px] text-slate-300 hover:bg-slate-800"><ArrowDownToLine size={13} /> Documento de llegada</button>}
               {m.documento_manifiesto_nombre && <button onClick={() => void download(m.id, 'manifiesto', m.documento_manifiesto_nombre!)} className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-slate-700 px-2 py-1.5 text-[11px] text-slate-300 hover:bg-slate-800"><FileText size={13} /> PDF de manifiesto</button>}
 
-              {m.estado === 'PEDIDO' && area === 'logistica' && <button type="button" onClick={() => setModal({ tipo: 'asignar', manifest: m })} className="mt-3 w-full rounded-lg bg-cyan-700 px-3 py-2 text-xs font-semibold hover:bg-cyan-600">Asignar número y completar datos</button>}
+              {m.estado === 'PEDIDO' && area === 'logistica' && <button type="button" onClick={() => setModal({ tipo: 'asignar', manifest: m })} className="mt-3 w-full rounded-lg bg-cyan-700 px-3 py-2 text-xs font-semibold hover:bg-cyan-600">Asignar operador y generar folio</button>}
               {(m.estado === 'EN_TRANSITO' || (m.estado === 'RECOLECCION' && m.es_gkn)) && area === 'almacen' && <button disabled={busy === m.id} onClick={() => void act(m.id, `/api/manifiestos/${m.id}/recibir`, {})} className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-amber-700 px-3 py-2 text-xs font-semibold hover:bg-amber-600 disabled:opacity-50"><Truck size={14} /> Confirmar llegada · pasar a Pesaje</button>}
               {m.estado === 'PESAJE' && area === 'almacen' && <button type="button" onClick={() => setModal({ tipo: 'pesaje', manifest: m })} className="mt-3 w-full rounded-lg bg-amber-700 px-3 py-2 text-xs font-semibold hover:bg-amber-600">Registrar pesaje</button>}
               {m.estado === 'VERIFICAR_DATOS' && area === 'seguridad' && <button type="button" onClick={() => openChecklist(m)} className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-cyan-700 px-3 py-2 text-xs font-semibold hover:bg-cyan-600"><ClipboardCheck size={14} /> Abrir checklist SHyMA</button>}
@@ -609,7 +620,7 @@ export default function ManifiestosPage() {
       })}
     </div>}
     {modal && <FloatingModal
-      title={modal.tipo==='pdf'?'Manifiesto UST':modal.tipo==='firmaUST'?'Firma del destinatario':modal.tipo === 'crear' ? 'Crear solicitud para Recolección' : modal.tipo === 'completo' ? 'Registrar manifiesto completo' : modal.tipo === 'asignar' ? 'Asignar número y completar datos' : modal.tipo === 'pesaje' ? 'Registrar pesaje de llegada' : modal.tipo === 'verificar' ? 'Checklist SHyMA' : modal.tipo === 'corregir' ? 'Corregir datos del manifiesto' : 'Guardar manifiesto en resguardo'}
+      title={modal.tipo==='pdf'?'Manifiesto UST':modal.tipo==='firmaUST'?'Firma del destinatario':modal.tipo === 'crear' ? 'Crear solicitud para Recolección' : modal.tipo === 'completo' ? 'Registrar manifiesto completo' : modal.tipo === 'asignar' ? 'Asignar operador y generar folio' : modal.tipo === 'pesaje' ? 'Registrar pesaje de llegada' : modal.tipo === 'verificar' ? 'Checklist SHyMA' : modal.tipo === 'corregir' ? 'Corregir datos del manifiesto' : 'Guardar manifiesto en resguardo'}
       description={modal.manifest ? `${modal.manifest.no_Manifiesto ?? `Manifiesto #${modal.manifest.id}`} · ${modal.manifest.orden_venta?.folio ?? (modal.manifest.es_gkn ? 'GKN' : 'Sin OV')}` : modal.tipo === 'crear' ? 'La solicitud queda en Pedido/Recolección para que las áreas continúen el flujo.' : 'SHyMA registra los datos y el expediente en una sola captura.'}
       onClose={() => setModal(null)}
       closeDisabled={busy !== null}
@@ -627,14 +638,15 @@ export default function ManifiestosPage() {
         <ProductField products={catalogs.productos} register={area === 'seguridad' ? registerProduct : undefined} />
         <label>Peso previsto del material a recibir (kg, opcional)<input name="peso_pedido" type="number" min="0.0001" step="0.0001" className="field" /></label>
         <label className="flex items-center gap-2 self-end rounded-lg border border-slate-700 bg-slate-950 p-3 text-xs"><input type="checkbox" name="es_gkn" /> Es GKN (obligatorio si no hay OV)</label>
-        <p className="text-xs text-slate-400 sm:col-span-2">Al elegir una OV se conserva el manifiesto generado al confirmar esa venta. Sin OV, completa el cliente y marca GKN para registrar una recepción independiente.</p>
+        <DestinatarioUST datos={catalogs.datos_fijos_ust} />
+        <p className="text-xs text-slate-400 sm:col-span-2">El folio se genera al pasar a Recolección. Para GKN se asigna al guardar esta solicitud. Sin OV, selecciona el cliente y marca GKN.</p>
         <button disabled={busy === 0} className="rounded-lg bg-cyan-700 px-4 py-2 font-semibold hover:bg-cyan-600 disabled:opacity-50 sm:col-span-2">Crear solicitud para Recolección</button>
       </fieldset></form>}
       {modal.tipo === 'completo' && <form onSubmit={createComplete} encType="multipart/form-data" className="space-y-4">
         <fieldset disabled={busy !== null} className="grid gap-3 sm:grid-cols-2">
           <OrderClientFields catalogs={catalogs} register={area === 'seguridad' ? registerClient : undefined} complete />
-          <MetadataInputs products={catalogs.productos} registerProduct={area === 'seguridad' ? registerProduct : undefined}
-            operators={catalogs.operadores} withAssignment allowGknEdit complete
+          <MetadataInputs catalogs={catalogs} registerProduct={area === 'seguridad' ? registerProduct : undefined}
+            withAssignment allowGknEdit complete
             register={area === 'seguridad' ? registerOperator : undefined} />
           <label>Peso previsto del material a recibir (kg, opcional)<input name="peso_pedido" type="number" min="0.0001" step="0.0001" className="field" /></label>
           <label>Peso de llegada (kg)<input required name="peso_llegada" type="number" min="0.0001" step="0.0001" className="field" /></label>
@@ -645,7 +657,7 @@ export default function ManifiestosPage() {
         <CompleteDestination busy={busy !== null} />
       </form>}
       {modal.tipo === 'asignar' && modal.manifest && <form onSubmit={submitForm(modal.manifest.id, `/api/manifiestos/${modal.manifest.id}/asignar`, f => Object.fromEntries([...f.entries()]))} className="space-y-4">
-        <MetadataInputs products={catalogs.productos} manifest={modal.manifest} operators={catalogs.operadores} withAssignment />
+        <MetadataInputs catalogs={catalogs} manifest={modal.manifest} withAssignment />
         <button disabled={busy === modal.manifest.id} className="w-full rounded-lg bg-cyan-700 px-3 py-2 text-sm font-semibold hover:bg-cyan-600 disabled:opacity-50">Enviar a Recolección</button>
       </form>}
       {modal.tipo === 'pesaje' && modal.manifest && <form onSubmit={submitUpload(modal.manifest.id, `/api/manifiestos/${modal.manifest.id}/pesaje`)} className="space-y-4">
@@ -660,7 +672,7 @@ export default function ManifiestosPage() {
         <button disabled={busy === modal.manifest.id} className="flex w-full items-center justify-center gap-2 rounded-lg bg-cyan-700 px-3 py-2 text-sm font-semibold hover:bg-cyan-600 disabled:opacity-50"><ClipboardCheck size={14} /> Validar y enviar</button>
       </form>}
       {modal.tipo === 'corregir' && modal.manifest && <form onSubmit={submitForm(modal.manifest.id, `/api/manifiestos/${modal.manifest.id}/corregir`, f => Object.fromEntries([...f.entries()]))} className="space-y-4">
-        <MetadataInputs products={catalogs.productos} manifest={modal.manifest} operators={catalogs.operadores} allowGknEdit />
+        <MetadataInputs catalogs={catalogs} manifest={modal.manifest} allowGknEdit />
         <label>Después de corregir, enviar a<select name="destino" defaultValue="VERIFICAR_DATOS" className="field"><option value="VERIFICAR_DATOS">Revalidación del checklist SHyMA</option><option value="CONTADURIA">Contaduría, si se cumplen los controles pendientes</option></select></label>
         <p className="text-[11px] text-slate-400">El pase directo vuelve a revisar los datos, el peso y la trazabilidad. SHyMA debe haber confirmado la clasificación GKN y la bitácora.</p>
         <button disabled={busy === modal.manifest.id} className="w-full rounded-lg bg-amber-700 px-3 py-2 text-sm font-semibold hover:bg-amber-600 disabled:opacity-50">Guardar corrección y enviar</button>
