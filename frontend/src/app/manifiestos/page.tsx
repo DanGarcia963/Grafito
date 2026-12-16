@@ -8,7 +8,7 @@ import { useSocket } from '@/context/SocketContext';
 import { API_URL, apiFetch, pedir, sesionActual } from '@/utils/api';
 import FloatingModal from '@/components/FloatingModal';
 
-type Stage = 'PEDIDO' | 'RECOLECCION' | 'PESAJE' | 'VERIFICAR_DATOS' | 'CORRECCION_DATOS' | 'CONTADURIA' | 'RESGUARDO';
+type Stage = 'PEDIDO' | 'RECOLECCION' | 'EN_TRANSITO' | 'PESAJE' | 'VERIFICAR_DATOS' | 'CORRECCION_DATOS' | 'CONTADURIA' | 'RESGUARDO';
 type Person = { id_Persona: number; nombre: string; tipo_persona: string };
 type Client = { id_Persona: number; nombre: string; crm_perfil_comercial?: { correo: string | null } | null };
 type Order = {
@@ -44,7 +44,8 @@ type Trace = {
 
 const stages: { id: Stage; label: string; area: string; hint: string }[] = [
   { id: 'PEDIDO', label: 'Pedido', area: 'Logística', hint: 'Asigna número de manifiesto y operador.' },
-  { id: 'RECOLECCION', label: 'Recolección', area: 'Almacén', hint: 'Confirma que la carga llegó a planta.' },
+  { id: 'RECOLECCION', label: 'Recolección', area: 'Operador / GKN externo', hint: 'Firmas de entrega y transporte. Almacén recibe GKN externo.' },
+  { id: 'EN_TRANSITO', label: 'En tránsito', area: 'Almacén', hint: 'Confirma la llegada a planta.' },
   { id: 'PESAJE', label: 'Pesaje', area: 'Almacén', hint: 'Registra el peso real y el documento de llegada.' },
   { id: 'VERIFICAR_DATOS', label: 'Verificar datos', area: 'SHyMA', hint: 'Completa el checklist documental y de trazabilidad.' },
   { id: 'CORRECCION_DATOS', label: 'Corrección datos', area: 'Logística', hint: 'Corrige los datos observados y devuelve a SHyMA.' },
@@ -425,9 +426,9 @@ export default function ManifiestosPage() {
     if (await actUpload(id, path, new FormData(e.currentTarget))) setModal(null);
   };
 
-  const download = async (id: number, tipo: 'manifiesto' | 'llegada', nombre: string) => {
+  const download = async (id: number, tipo: 'manifiesto' | 'llegada' | 'recoleccion', nombre: string) => {
     try {
-      const response = await apiFetch(`${API_URL}/api/manifiestos/${id}/documento/${tipo}`);
+      const response = await apiFetch(tipo==='recoleccion'?`${API_URL}/api/operador/${id}/pdf`:`${API_URL}/api/manifiestos/${id}/documento/${tipo}`);
       if (!response.ok) throw new Error('No se pudo descargar el documento.');
       const url = URL.createObjectURL(await response.blob());
       const anchor = document.createElement('a'); anchor.href = url; anchor.download = nombre; anchor.click(); URL.revokeObjectURL(url);
@@ -446,7 +447,7 @@ export default function ManifiestosPage() {
         producto_residuo_id: form.get('producto_residuo_id'),
         peso_pedido: form.get('peso_pedido') || null,
       });
-      setNotice(result.mensaje ?? 'Solicitud creada para Recolección.');
+      setNotice(result.mensaje ?? 'Solicitud guardada. Logística asigna los pedidos sin operador.');
       formElement.reset();
       await load();
       setModal(null);
@@ -537,6 +538,12 @@ export default function ManifiestosPage() {
     {error && <p role="alert" className="mb-4 rounded-lg border border-red-900 bg-red-950/70 p-3 text-sm text-red-200">{error}</p>}
     {notice && <p role="status" className="mb-4 rounded-lg border border-emerald-900 bg-emerald-950/50 p-3 text-sm text-emerald-200">{notice}</p>}
 
+    {area==='logistica' && <details className="mb-4 rounded-lg border border-teal-800 p-3"><summary>Acceso de operadores · Invitar</summary>
+      <form className="flex flex-wrap gap-2 py-3" onSubmit={async e=>{e.preventDefault();setError('');setNotice('');
+        const id=new FormData(e.currentTarget).get('persona');
+        try{const r=await pedir('/api/operador/invitar/'+id,{});setNotice('Usuario '+r.usuario+' · Código privado para activar en Operador (24 h, sustituye al anterior): '+r.codigo);}
+        catch(err){setError(err instanceof Error?err.message:'No se pudo invitar');}
+      }}><select className="bg-slate-900 p-2" required name="persona" defaultValue=""><option value="">Selecciona operador</option>{catalogs.operadores.map(p=><option key={p.id_Persona} value={p.id_Persona}>{p.nombre}</option>)}</select><button className="rounded bg-teal-800 p-2">Generar invitación</button></form></details>}
     {area === 'seguridad' && <div className="mb-5 flex flex-wrap gap-3">
       <button type="button" onClick={() => setModal({ tipo: 'crear' })} className="rounded-lg border border-cyan-800 bg-cyan-950/60 px-4 py-3 text-left text-sm font-semibold text-cyan-200 hover:bg-cyan-900/60">+ Crear solicitud para Recolección</button>
       <button type="button" onClick={() => setModal({ tipo: 'completo' })} className="rounded-lg border border-violet-800 bg-violet-950/60 px-4 py-3 text-left text-sm font-semibold text-violet-200 hover:bg-violet-900/60">+ Registrar manifiesto completo</button>
@@ -547,7 +554,7 @@ export default function ManifiestosPage() {
       <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Buscar por folio, cliente, manifiesto o residuo" className="w-full max-w-lg rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm outline-none focus:border-cyan-600" />
     </div>
 
-    {loading ? <p className="rounded-xl border border-slate-800 bg-slate-900 p-6 text-slate-400">Cargando manifiestos…</p> : <div className="grid grid-cols-[repeat(7,minmax(265px,1fr))] gap-4 overflow-x-auto pb-3">
+    {loading ? <p className="rounded-xl border border-slate-800 bg-slate-900 p-6 text-slate-400">Cargando manifiestos…</p> : <div className="grid grid-cols-[repeat(8,minmax(265px,1fr))] gap-4 overflow-x-auto pb-3">
       {stages.map(stage => {
         const cards = filtered.filter(m => m.estado === stage.id);
         return <section key={stage.id} className="min-w-0 rounded-xl border border-slate-800 bg-slate-900/70 xl:min-w-[265px]">
@@ -572,11 +579,12 @@ export default function ManifiestosPage() {
               </dl>
               {(m.orden_venta || m.cliente) && <p className="mt-3 rounded-lg border border-slate-800 bg-slate-900 p-2 text-[11px] text-slate-400">{m.orden_venta?.cliente.nombre ?? m.cliente?.nombre}{area === 'seguridad' && ((m.cliente?.crm_perfil_comercial?.correo ?? m.orden_venta?.cliente.crm_perfil_comercial?.correo) ? ` · ${m.cliente?.crm_perfil_comercial?.correo ?? m.orden_venta?.cliente.crm_perfil_comercial?.correo}` : ' · sin correo registrado')}{m.orden_venta && <> · Compra {m.numero_compra ?? m.orden_venta.orden_cliente} · Recepción {m.orden_venta.materiales_recibidos?.length ? 'con vínculo directo' : 'revisar trazabilidad física en SHyMA'}</>}</p>}
               {m.motivo_correccion && <p className="mt-3 whitespace-pre-line rounded-lg border border-amber-900/70 bg-amber-950/40 p-2 text-[11px] text-amber-200">Observaciones SHyMA: {m.motivo_correccion}</p>}
+              {!m.es_gkn && m.estado!=='PEDIDO' && <button onClick={()=>void download(m.id,'recoleccion','Recoleccion-'+m.id+'.pdf')} className="mt-2 w-full rounded bg-teal-900 p-2 text-xs">PDF de recolección</button>}
               {m.documento_llegada_nombre && <button onClick={() => void download(m.id, 'llegada', m.documento_llegada_nombre!)} className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-slate-700 px-2 py-1.5 text-[11px] text-slate-300 hover:bg-slate-800"><ArrowDownToLine size={13} /> Documento de llegada</button>}
               {m.documento_manifiesto_nombre && <button onClick={() => void download(m.id, 'manifiesto', m.documento_manifiesto_nombre!)} className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-slate-700 px-2 py-1.5 text-[11px] text-slate-300 hover:bg-slate-800"><FileText size={13} /> PDF de manifiesto</button>}
 
               {m.estado === 'PEDIDO' && area === 'logistica' && <button type="button" onClick={() => setModal({ tipo: 'asignar', manifest: m })} className="mt-3 w-full rounded-lg bg-cyan-700 px-3 py-2 text-xs font-semibold hover:bg-cyan-600">Asignar número y completar datos</button>}
-              {m.estado === 'RECOLECCION' && area === 'almacen' && <button disabled={busy === m.id} onClick={() => void act(m.id, `/api/manifiestos/${m.id}/recibir`, {})} className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-amber-700 px-3 py-2 text-xs font-semibold hover:bg-amber-600 disabled:opacity-50"><Truck size={14} /> Confirmar llegada · pasar a Pesaje</button>}
+              {(m.estado === 'EN_TRANSITO' || (m.estado === 'RECOLECCION' && m.es_gkn)) && area === 'almacen' && <button disabled={busy === m.id} onClick={() => void act(m.id, `/api/manifiestos/${m.id}/recibir`, {})} className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-amber-700 px-3 py-2 text-xs font-semibold hover:bg-amber-600 disabled:opacity-50"><Truck size={14} /> Confirmar llegada · pasar a Pesaje</button>}
               {m.estado === 'PESAJE' && area === 'almacen' && <button type="button" onClick={() => setModal({ tipo: 'pesaje', manifest: m })} className="mt-3 w-full rounded-lg bg-amber-700 px-3 py-2 text-xs font-semibold hover:bg-amber-600">Registrar pesaje</button>}
               {m.estado === 'VERIFICAR_DATOS' && area === 'seguridad' && <button type="button" onClick={() => openChecklist(m)} className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-cyan-700 px-3 py-2 text-xs font-semibold hover:bg-cyan-600"><ClipboardCheck size={14} /> Abrir checklist SHyMA</button>}
               {m.estado === 'CORRECCION_DATOS' && area === 'logistica' && <button type="button" onClick={() => setModal({ tipo: 'corregir', manifest: m })} className="mt-3 w-full rounded-lg bg-amber-700 px-3 py-2 text-xs font-semibold hover:bg-amber-600">Corregir datos</button>}

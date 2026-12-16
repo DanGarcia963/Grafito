@@ -1,16 +1,16 @@
 import { Injectable, UnauthorizedException, ServiceUnavailableException } from '@nestjs/common';
 import { randomBytes, scryptSync, timingSafeEqual } from 'crypto';
-export type Area = 'produccion' | 'operador_tanques' | 'calidad' | 'id' | 'ventas' | 'crm_admin' | 'seguridad' | 'costos' | 'logistica' | 'almacen' | 'contaduria' | 'cliente';
+export type Area = 'operador' | 'produccion' | 'operador_tanques' | 'calidad' | 'id' | 'ventas' | 'crm_admin' | 'seguridad' | 'costos' | 'logistica' | 'almacen' | 'contaduria' | 'cliente';
 export type Usuario = { usuario: string; area: Area; personaId: number; expira: number };
 @Injectable()
 export class AuthService {
  private readonly sesiones = new Map<string, Usuario>();
  private readonly intentos = new Map<string, { n: number; hasta: number }>();
- login(body: any, origen: string) {
+ login(body: any, origen: string, operador?: {personaId:number; salt:string; hash:string}) {
   let cuentas: any[];
   // Aislar cuentas externas: nunca leerlas desde UST_USUARIOS_JSON.
   const variable = body?.area === 'cliente' ? 'UST_CLIENTES_JSON' : 'UST_USUARIOS_JSON';
-  try { cuentas = JSON.parse(process.env[variable] || '[]'); if (!Array.isArray(cuentas) || !cuentas.length) throw new Error(); }
+  try { cuentas = body?.area==="operador" ? [{usuario: operador ? "op-"+operador.personaId : null, areas:["operador"], ...operador}] : JSON.parse(process.env[variable] || '[]'); if (!Array.isArray(cuentas) || !cuentas.length) throw new Error(); }
   catch { throw new ServiceUnavailableException('Configura las cuentas del servidor antes de iniciar sesión.'); }
   const ahora=Date.now();
   for (const [k,v] of this.sesiones) if(v.expira<=ahora)this.sesiones.delete(k);
@@ -21,7 +21,7 @@ export class AuthService {
   intento.n++;this.intentos.set(clave,intento);
   const cuenta=cuentas.find(c=>c.usuario===String(body?.usuario??'').trim() && Array.isArray(c.areas) && c.areas.includes(body?.area) &&
     (body?.area !== 'cliente' || (c.areas.length === 1 && c.areas[0] === 'cliente')));
-  if(!cuenta || typeof body?.password!=='string' || body.password.length>256 || !['calidad','id','ventas','crm_admin','produccion','operador_tanques','seguridad','costos','logistica','almacen','contaduria','cliente'].includes(body?.area))throw new UnauthorizedException('Usuario, área o contraseña incorrectos.');
+  if(!cuenta || typeof body?.password!=='string' || body.password.length>256 || !['operador','calidad','id','ventas','crm_admin','produccion','operador_tanques','seguridad','costos','logistica','almacen','contaduria','cliente'].includes(body?.area))throw new UnauthorizedException('Usuario, área o contraseña incorrectos.');
   const esperado=Buffer.from(String(cuenta.hash),'hex');
   const actual=scryptSync(body.password,String(cuenta.salt),64);
   if(esperado.length!==actual.length || !timingSafeEqual(actual,esperado))throw new UnauthorizedException('Usuario, área o contraseña incorrectos.');

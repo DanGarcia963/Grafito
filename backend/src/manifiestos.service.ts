@@ -511,7 +511,7 @@ export class ManifiestosService {
       if (existente && existente.estado !== 'PEDIDO')
         throw new ConflictException('La orden de venta ya tiene un manifiesto en proceso.');
       const data: Prisma.manifiestosUncheckedCreateInput = {
-        estado: 'RECOLECCION',
+        estado: esGkn ? 'RECOLECCION' : 'PEDIDO',
         es_gkn: esGkn,
         ...(orden ? { orden_venta_id: orden.id, cliente_id: orden.persona_id } : {}),
         ...(!orden && clienteId ? { cliente_id: clienteId } : {}),
@@ -525,7 +525,7 @@ export class ManifiestosService {
       const created = existente
         ? await tx.manifiestos.update({ where: { id: existente.id }, data })
         : await tx.manifiestos.create({ data });
-      await this.auditar(tx, created, existente?.estado ?? null, 'CREADO_PARA_RECOLECCION', user, {
+      await this.auditar(tx, created, existente?.estado ?? null, esGkn ? 'CREADO_PARA_RECOLECCION' : 'PEDIDO_ACTUALIZADO', user, {
         es_gkn: esGkn,
         orden_venta_id: orden?.id ?? null,
       });
@@ -690,7 +690,7 @@ export class ManifiestosService {
     const item = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM manifiestos WHERE id = ${id} FOR UPDATE`;
       const current = await this.obtener(tx, id);
-      this.exigirEstado(current, 'RECOLECCION');
+      this.exigirEstado(current, current.es_gkn ? 'RECOLECCION' : 'EN_TRANSITO');
       if (!current.es_gkn) {
         const faltantes: string[] = [];
         if (!current.no_Manifiesto?.trim()) faltantes.push('número de manifiesto');

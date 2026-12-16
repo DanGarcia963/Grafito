@@ -1,0 +1,118 @@
+import { Controller, Get, Post, Body, Req, Param, ParseIntPipe, UseGuards, Header, StreamableFile, BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { createHash, randomBytes } from 'node:crypto';
+import type { Prisma, manifiestos } from '@prisma/client';
+import { AuthGuard, Areas } from './auth/auth.guard';
+import type { Usuario } from './auth/auth.service';
+import { PrismaService } from './prisma.service';
+import { EventsGateway } from './events.gateway';
+import { pdfRecoleccion, type Firma, type Datos } from './recoleccion.pdf';
+
+type R = {usuario:Usuario};
+type Viaje = manifiestos & {operador:{nombre:string}|null};
+type Registro = {manifiesto_id:number;operador_id:number;version:string;datos:Datos;operador:Firma|null;generador:Firma|null;confirmado:Date|null};
+const sha=(v:string|Buffer)=>createHash('sha256').update(v).digest('hex');
+function ficha(m:Viaje){
+ const datos:Datos={
+  'Folio':m.no_Manifiesto||'', 'Expedición':m.fecha_Expedicion?.toISOString().slice(0,10)||'',
+  'Generador':m.razon_social_generadora||'', 'Residuo':m.nombre_residuo||'',
+  'Peso previsto (kg)':m.peso_pedido?.toString()||'', 'Transportista':m.transportista||'',
+  'SEMARNAT transporte':m.transportista_autorizacion||'', 'Placas':m.transportista_placas||'',
+  'Registro SCT':m.transportista_registro_sct||'', 'Operador':m.operador?.nombre||'',
+  'Destino':m.destino_razon_social||'', 'SEMARNAT destino':m.destino_autorizacion||'',
+  'Línea de producción':m.linea_Produccion||'', 'Número de compra':m.numero_compra||''
+ };
+ return {id:m.id,estado:m.estado,datos,version:sha(JSON.stringify([m.id,m.operador_id,datos]))};
+}
+function trazo(v:unknown){
+ if(typeof v!=='string'||v.length!==11520||!/^[A-Za-z0-9+/]+$/.test(v))throw new BadRequestException('Trazo incorrecto.');
+ const bytes=Buffer.from(v,'base64');
+ if(bytes.filter(x=>x!==0).length<12||bytes.filter(x=>x===255).length>7000)throw new BadRequestException('Revisa el trazo de la firma.');
+ return v;
+}
+const include={operador:{select:{nombre:true}}};
+@Controller('api/operador')
+@UseGuards(AuthGuard)
+@Areas('operador')
+export class OperadorController {
+ constructor(private db:PrismaService,private eventos:EventsGateway){}
+ @Post('invitar/:id') @Areas('logistica')
+ async invitar(@Param('id',ParseIntPipe) id:number,@Req() req:R){
+  const codigo=randomBytes(20).toString('hex');
+  const n=await this.db.$executeRaw`insert into operador_accesos(persona_id,invitacion,vence,invitado_por)
+   select "id_Persona",${sha(codigo)},now()+interval '24 hours',${req.usuario.personaId}
+   from personas where "id_Persona"=${id} and estatus='ACTIVO' and (upper(tipo_persona) in ('OPERADOR','CHOFER','CONDUCTOR','TRANSPORTISTA','OPERADOR_TRANSPORTE') or exists(select 1 from manifiestos where operador_id=${id}))
+   on conflict(persona_id) do update set invitacion=excluded.invitacion,vence=excluded.vence,invitado_por=excluded.invitado_por where operador_accesos.hash is null`;
+  if(!n)throw new ConflictException('Cuenta ya activa u operador no disponible.');
+  return {codigo,usuario:'op-'+id};
+ }
+ private async cuenta(u:Usuario){
+  const [c]=await this.db.$queryRaw<{firma:string|null;nombre:string}[]>`select firma,nombre from operador_accesos join personas on "id_Persona"=persona_id where persona_id=${u.personaId} and hash is not null and estatus='ACTIVO'`;
+  if(!c)throw new ForbiddenException();
+  return c;
+ }
+ @Get() @Header('Cache-Control','no-store')
+ async lista(@Req() req:R){
+  const u=req.usuario,c=await this.cuenta(u);
+  const viajes=await this.db.manifiestos.findMany({where:{operador_id:u.personaId,estado:{in:['RECOLECCION','EN_TRANSITO']},es_gkn:false},include,orderBy:{id:'desc'}});
+  const firmas=await this.db.$queryRaw<Registro[]>`select r.manifiesto_id,r.version,r.operador,r.generador,r.confirmado from manifiesto_recolecciones r join manifiestos m on m.id=r.manifiesto_id where r.operador_id=${u.personaId} and m.operador_id=r.operador_id and not m.es_gkn and m.estado in ('RECOLECCION','EN_TRANSITO')`;
+  return {...c,viajes:viajes.map(m=>{const f=ficha(m),r=firmas.find(x=>x.manifiesto_id===m.id);return {...f,operador:r?.operador,generador:r?.generador,conflicto:!!r&&r.version!==f.version};})};
+ }
+ @Post('perfil')
+ async perfil(@Req() req:R,@Body() b:any){
+  await this.cuenta(req.usuario);
+  const firma=b.imagen===null?null:trazo(b.imagen);
+  await this.db.$executeRaw`update operador_accesos set firma=${firma} where persona_id=${req.usuario.personaId}`;
+  return {ok:true};
+ }
+ @Get(':id/pdf') @Areas('operador','logistica','almacen','seguridad','contaduria') @Header('Cache-Control','no-store')
+ async pdf(@Req() req:R,@Param('id',ParseIntPipe) id:number){
+  const u=req.usuario;
+  if(u.area==='operador')await this.cuenta(u);
+  const m=await this.db.manifiestos.findFirst({where:{id,...(u.area==='operador'?{operador_id:u.personaId,es_gkn:false,estado:{in:['RECOLECCION','EN_TRANSITO']}}:{})},include});
+  if(!m)throw new NotFoundException();
+  const [r]=await this.db.$queryRaw<(Registro&{pdf:Uint8Array|null})[]>`select * from manifiesto_recolecciones where manifiesto_id=${id}`;
+  if(u.area==='operador' && r && r.operador_id!==u.personaId)throw new ForbiddenException();
+  const f=ficha(m);
+  return new StreamableFile(r?.pdf?Buffer.from(r.pdf):pdfRecoleccion(r?.datos||f.datos,r?.version||f.version,r?.operador||undefined,r?.generador||undefined),{type:'application/pdf',disposition:'inline; filename="recoleccion-'+id+'.pdf"'});
+ }
+ @Post(':id/guardar')
+ async guardar(@Req() req:R,@Param('id',ParseIntPipe) id:number,@Body() b:any){
+  const u=req.usuario,c=await this.cuenta(u);
+  await this.db.$transaction(async(tx:Prisma.TransactionClient)=>{
+   await tx.$queryRaw`select id from manifiestos where id=${id} for update`;
+   const m=await tx.manifiestos.findFirst({where:{id,operador_id:u.personaId,es_gkn:false},include});
+   if(!m)throw new NotFoundException('Viaje no asignado.');
+   const f=ficha(m);
+   const [prev]=await tx.$queryRaw<Registro[]>`select manifiesto_id,operador_id,version,operador,generador,confirmado from manifiesto_recolecciones where manifiesto_id=${id}`;
+   if(prev?.confirmado&&prev.version===b.version&&prev.operador_id===u.personaId&&b.confirmar===true)return;
+   if(m.estado!=='RECOLECCION'||b.version!==f.version||(prev&&prev.version!==f.version))throw new ConflictException('Cambió la asignación o el documento. Consulta a Logística.');
+   const firmas={operador:prev?.operador||null,generador:prev?.generador||null};
+   const nuevas:string[]=[];
+   for(const rol of ['operador','generador'] as const){
+    const v=b[rol];if(!v)continue;
+    const nombre=rol==='operador'?c.nombre:String(v.nombre||'').trim(),cargo=rol==='operador'?'Operador':String(v.cargo||'').trim();
+    if(!nombre||nombre.length>150||!cargo||cargo.length>100||!['PNG','TRAZO','PERFIL'].includes(v.metodo)||v.acepto!==true||!Number.isFinite(Date.parse(v.fecha)))throw new BadRequestException('Faltan datos de firma.');
+    const imagen=trazo(v.imagen);
+    if(firmas[rol]){
+     if(firmas[rol]?.imagen!==imagen||firmas[rol]?.fecha!==v.fecha)throw new ConflictException('Ya existe otra firma registrada.');
+     continue;
+    }
+    if(v.metodo==='PERFIL'&&(rol!=='operador'||imagen!==c.firma))throw new ConflictException('La firma guardada cambió.');
+    firmas[rol]={nombre,cargo,imagen,metodo:v.metodo,fecha:new Date(v.fecha).toISOString(),recibido:new Date().toISOString()};
+    nuevas.push(rol);
+   }
+   const {operador,generador}=firmas,fin=b.confirmar===true;
+   if(!operador&&!generador||fin&&(!operador||!generador))throw new BadRequestException('Se requieren ambas firmas para salir.');
+   if(operador&&generador&&operador.imagen===generador.imagen)throw new BadRequestException('Se requieren firmas independientes.');
+   const pdf=fin?pdfRecoleccion(f.datos,f.version,operador!,generador!):null;
+   const huella=pdf?sha(pdf):null;
+   await tx.$executeRaw`insert into manifiesto_recolecciones(manifiesto_id,operador_id,version,datos,operador,generador,confirmado,pdf,huella)
+    values(${id},${u.personaId},${f.version},${JSON.stringify(f.datos)}::jsonb,${operador?JSON.stringify(operador):null}::jsonb,${generador?JSON.stringify(generador):null}::jsonb,${fin?new Date():null},${pdf},${huella})
+    on conflict(manifiesto_id) do update set operador=excluded.operador,generador=excluded.generador,confirmado=excluded.confirmado,pdf=excluded.pdf,huella=excluded.huella`;
+   if(fin)await tx.manifiestos.update({where:{id},data:{estado:'EN_TRANSITO'}});
+   if(fin||nuevas.length)await tx.manifiesto_eventos.create({data:{manifiesto_id:id,estado_anterior:m.estado,estado_nuevo:fin?'EN_TRANSITO':m.estado,accion:fin?'RECOLECCION_CONFIRMADA':'FIRMA_RECOLECCION',actor_persona_id:u.personaId,actor_usuario:u.usuario,datos:{version:f.version,nuevas,huella}}});
+  });
+  this.eventos.notificar('MANIFIESTO_ACTUALIZADO',{id});
+  return {ok:true};
+ }
+}
