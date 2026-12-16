@@ -36,6 +36,8 @@ import { escaparHtmlCorreo, logoCorreoHtml, MailjetService } from './correo/mail
 import {
   ChecklistManifiesto,
   checklistPendiente,
+  manifiestoVigente,
+  PEDIDO_INTEGRADO,
   pesoEnRango,
   pesoEsperado,
 } from './manifiestos.logic';
@@ -49,6 +51,9 @@ const filtroOperadores: Prisma.personasWhereInput = {
   ],
 };
 const camposOperador = { id_Persona: true, nombre: true, tipo_persona: true } as const;
+const tiposCliente: Prisma.personasWhereInput = {
+  tipo_persona: { in: ['CLIENTE', 'PROSPECTO'], mode: 'insensitive' },
+};
 
 type Archivo = Express.Multer.File;
 const longitud = {
@@ -103,8 +108,8 @@ export class ManifiestosService {
       if (required) throw new BadRequestException(`${field} es obligatorio.`);
       return null;
     }
-    const n = Number(value);
-    if (!Number.isSafeInteger(n) || n <= 0)
+    const n = typeof value === 'number' || typeof value === 'string' ? Number(value) : NaN;
+    if (!Number.isSafeInteger(n) || n <= 0 || n > 2147483647)
       throw new BadRequestException(`${field} no es válido.`);
     return n;
   }
@@ -166,7 +171,7 @@ export class ManifiestosService {
   }
 
   private async obtener(tx: Prisma.TransactionClient, id: number) {
-    const item = await tx.manifiestos.findUnique({ where: { id } });
+    const item = await tx.manifiestos.findUnique({ where: { id, ...manifiestoVigente } });
     if (!item) throw new NotFoundException('Manifiesto no encontrado.');
     return item;
   }
@@ -176,9 +181,12 @@ export class ManifiestosService {
     await tx.$queryRaw`SELECT id FROM manifiestos WHERE orden_venta_id = ${ordenId} FOR UPDATE`;
     const existente = await tx.manifiestos.findFirst({
       where: { orden_venta_id: ordenId },
-      select: { id: true, estado: true, no_Manifiesto: true },
+      select: {
+        id: true, estado: true, no_Manifiesto: true,
+        eventos: { where: { accion: 'OV_CONCILIADA' }, select: { id: true }, take: 1 },
+      },
     });
-    if (existente && existente.estado !== 'PEDIDO')
+    if (existente && (existente.estado !== 'PEDIDO' || existente.eventos?.length))
       throw new ConflictException('La orden de venta ya tiene un manifiesto en proceso.');
     return existente;
   }
@@ -210,6 +218,7 @@ export class ManifiestosService {
 
   async listar(user: Usuario) {
     const filas = await this.prisma.manifiestos.findMany({
+      where: manifiestoVigente,
       omit: {
         documento_llegada_contenido: true,
         documento_manifiesto_contenido: true,
@@ -283,7 +292,7 @@ export class ManifiestosService {
    */
   async trazabilidad(id: number) {
     const manifiesto = await this.prisma.manifiestos.findUnique({
-      where: { id },
+      where: { id, ...manifiestoVigente },
       select: {
         id: true, no_Manifiesto: true, orden_venta_id: true,
         peso_pedido: true, peso_llegada: true,
@@ -477,7 +486,7 @@ export class ManifiestosService {
       this.prisma.personas.findMany({
         where: {
           estatus: 'ACTIVO',
-          tipo_persona: { in: ['CLIENTE', 'PROSPECTO'], mode: 'insensitive' },
+          ...tiposCliente,
           crm_perfil_comercial: { isNot: null },
         },
         select: {
@@ -513,12 +522,125 @@ export class ManifiestosService {
     };
   }
 
+  private async pendienteDeOV(tx: Prisma.TransactionClient, id: number) {
+    const m = await tx.manifiestos.findUnique({
+      where: { id, ...manifiestoVigente },
+      select: {
+        id: true, estado: true, cliente_id: true, orden_venta_id: true, actualizado_en: true,
+        numero_compra: true, peso_pedido: true, peso_llegada: true,
+      },
+    });
+    if (!m) throw new NotFoundException('Manifiesto no encontrado.');
+    if (m.orden_venta_id) throw new ConflictException('El manifiesto ya tiene una OV asignada.');
+    if (!m.cliente_id) throw new BadRequestException('Se requiere un cliente registrado para conciliar la OV.');
+    return { ...m, cliente_id: m.cliente_id };
+  }
+
+  // El selector y la transacción usan los mismos criterios. Solo se puede absorber
+  // el pedido automático de Ventas mientras nadie haya trabajado en él.
+  private async opcionesOV(tx: Prisma.TransactionClient, clienteId: number, ordenId?: number) {
+    const automatico: Prisma.manifiestosWhereInput = {
+      estado: 'PEDIDO', es_gkn: false, no_Manifiesto: null, operador_id: null,
+      OR: [{ cliente_id: clienteId }, { cliente_id: null }],
+      nombre_residuo: null, fecha_Expedicion: null, fecha_recepcion_almacen: null, peso_llegada: null,
+      transportista: null, transportista_autorizacion: null, transportista_placas: null,
+      transportista_registro_sct: null, linea_Produccion: null, motivo_correccion: null,
+      firmado_por_persona_id: null, resguardado_por_persona_id: null, checklist: { equals: Prisma.DbNull },
+      firmado_en: null, resguardado_en: null, documento_llegada_nombre: null, documento_manifiesto_nombre: null,
+      documento_llegada_contenido: null, documento_manifiesto_contenido: null,
+      eventos: {
+        some: {},
+        every: { accion: { in: ['CREADO_DESDE_ORDEN_VENTA', 'CREADO_DESDE_ORDEN_EXISTENTE'] } },
+      },
+    };
+    const ordenes = await tx.crm_ordenes_venta.findMany({
+      where: {
+        id: ordenId, persona_id: clienteId, estado: 'CONFIRMADA',
+        manifiestos: { every: automatico },
+      },
+      select: {
+        id: true, folio: true, persona_id: true, producto_id: true, tipo_venta: true,
+        cantidad: true, unidad: true, orden_cliente: true, fecha_confirmacion: true,
+        producto: { select: { nombre_Producto: true } },
+        manifiestos: { select: { id: true, _count: { select: { eventos: true } } } },
+      },
+      orderBy: [{ fecha_confirmacion: 'desc' }, { id: 'desc' }],
+    });
+    return ordenes.filter(({ manifiestos }) => !manifiestos.length ||
+      (manifiestos.length === 1 && manifiestos[0]._count.eventos === 1));
+  }
+
+  async ordenesDisponibles(id: number) {
+    const m = await this.pendienteDeOV(this.prisma, id);
+    const ordenes = await this.opcionesOV(this.prisma, m.cliente_id);
+    return {
+      success: true,
+      data: ordenes.map(({ manifiestos, ...orden }) => ({ ...orden, pedido_automatico: !!manifiestos.length })),
+    };
+  }
+
+  async conciliarOV(id: number, body: Record<string, unknown>, user: Usuario) {
+    const ordenId = this.entero(body.orden_venta_id, 'Orden de venta', true)!;
+    const resultado = await this.prisma.$transaction(async tx => {
+      // Mismo orden de bloqueo que en el alta con OV. También serializa contra
+      // Logística si asigna un operador desde una tarjeta abierta anteriormente.
+      await tx.$queryRaw`SELECT id FROM crm_ordenes_venta WHERE id = ${ordenId} FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM manifiestos WHERE id = ${id} OR orden_venta_id = ${ordenId} ORDER BY id FOR UPDATE`;
+      const m = await this.pendienteDeOV(tx, id);
+      if (body.actualizado != null && body.actualizado !== m.actualizado_en.toISOString())
+        throw new ConflictException('El manifiesto cambió. Actualiza el tablero y revisa los datos antes de conciliar.');
+      const [orden] = await this.opcionesOV(tx, m.cliente_id, ordenId);
+      if (!orden)
+        throw new ConflictException('Selecciona una OV confirmada del mismo cliente que no tenga otro manifiesto en proceso.');
+
+      // Al vincular después del pesaje o del checklist, comprobar aquí los
+      // controles de la OV que las etapas anteriores todavía no podían aplicar.
+      const esperado = pesoEsperado(m.peso_pedido, orden);
+      if (esperado && m.estado !== 'PESAJE' && m.peso_llegada != null && !pesoEnRango(esperado, m.peso_llegada))
+        throw new BadRequestException('El peso de llegada queda fuera de la tolerancia de ±500 kg. Revisa la OV.');
+      const posterior = m.estado === 'CONTADURIA' || m.estado === 'RESGUARDO';
+      if (posterior && !m.numero_compra && !orden.orden_cliente)
+        throw new BadRequestException('Falta el número de compra de la venta para conciliar esta OV.');
+      const origen = posterior && orden.tipo_venta === 'SERVICIO_REGENERACION'
+        ? await rastrearRecepcionOV(tx, orden) : null;
+      if (origen && !origen.valida)
+        throw new BadRequestException(origen.ambigua
+          ? 'Hay varias recepciones posibles. Revisa la procedencia con Almacén antes de conciliar.'
+          : 'Falta una recepción de materia prima liberada y trazable a la OV. Revisa el vínculo con Almacén.');
+
+      const pedido = orden.manifiestos[0];
+      const referencia = { orden_venta_id: orden.id, folio_orden: orden.folio, cliente_id: m.cliente_id };
+      if (pedido) {
+        const integrado = await tx.manifiestos.update({
+          where: { id: pedido.id },
+          data: { orden_venta_id: null, cliente_id: null },
+          select: { id: true, estado: true },
+        });
+        await this.auditar(tx, integrado, integrado.estado, PEDIDO_INTEGRADO, user, {
+          ...referencia, manifiesto_destino_id: id,
+        });
+      }
+      // El folio, la compra capturada, el peso y los demás campos firmados son inmutables aquí.
+      const vinculado = await tx.manifiestos.update({
+        where: { id }, data: { orden_venta_id: orden.id },
+        select: { id: true, estado: true, orden_venta_id: true, no_Manifiesto: true },
+      });
+      await this.auditar(tx, vinculado, m.estado, 'OV_CONCILIADA', user, {
+        ...referencia, pedido_integrado_id: pedido?.id ?? null,
+        recepciones_verificadas: origen?.recepciones.map(r => r.id) ?? [],
+      });
+      return { success: true, data: vinculado, mensaje: `Manifiesto vinculado a ${orden.folio}.` };
+    });
+    this.notificar(id);
+    return resultado;
+  }
+
   async crear(body: Record<string, unknown>, user: Usuario) {
     const ordenId = this.entero(body.orden_venta_id, 'Orden de venta');
     const clienteId = this.entero(body.cliente_id, 'Cliente');
     const esGkn = body.es_gkn === true || body.es_gkn === 'true';
-    if (!ordenId && !esGkn)
-      throw new BadRequestException('Un manifiesto sin orden de venta debe identificarse como GKN.');
+    if (!ordenId && !esGkn && !clienteId)
+      throw new BadRequestException('Selecciona el cliente para conciliar la OV posteriormente.');
     const values = this.datos(body);
     const item = await this.prisma.$transaction(async (tx) => {
       values.nombre_residuo = await this.nombreResiduo(tx, body);
@@ -535,7 +657,7 @@ export class ManifiestosService {
         throw new BadRequestException('El cliente debe coincidir con la orden de venta.');
       if (!orden && clienteId) {
         const cliente = await tx.personas.findFirst({
-          where: { id_Persona: clienteId, estatus: 'ACTIVO' },
+          where: { id_Persona: clienteId, estatus: 'ACTIVO', ...tiposCliente },
           select: { id_Persona: true },
         });
         if (!cliente) throw new NotFoundException('Cliente no encontrado o inactivo.');
@@ -560,7 +682,8 @@ export class ManifiestosService {
       const created = existente
         ? await tx.manifiestos.update({ where: { id: existente.id }, data })
         : await tx.manifiestos.create({ data });
-      await this.auditar(tx, created, existente?.estado ?? null, esGkn ? 'CREADO_PARA_RECOLECCION' : 'PEDIDO_ACTUALIZADO', user, {
+      const accion = esGkn ? 'CREADO_PARA_RECOLECCION' : orden ? 'PEDIDO_ACTUALIZADO' : 'PEDIDO_SIN_OV';
+      await this.auditar(tx, created, existente?.estado ?? null, accion, user, {
         es_gkn: esGkn,
         no_Manifiesto: numero,
         orden_venta_id: orden?.id ?? null,
@@ -594,8 +717,6 @@ export class ManifiestosService {
     const llegada = archivos.documento_llegada?.[0];
     this.validarPdf(documento);
     this.validarPdf(llegada);
-    if (!ordenId && !esGkn)
-      throw new BadRequestException('Un manifiesto completo sin orden de venta debe identificarse como GKN.');
     if (!ordenId && !clienteId)
       throw new BadRequestException('Selecciona el cliente registrado para poder enviarle el manifiesto después.');
 
@@ -615,7 +736,7 @@ export class ManifiestosService {
         throw new BadRequestException('El cliente debe coincidir con la orden de venta.');
       const clienteFinal = orden?.persona_id ?? clienteId!;
       const cliente = await tx.personas.findFirst({
-        where: { id_Persona: clienteFinal, estatus: 'ACTIVO' },
+        where: { id_Persona: clienteFinal, estatus: 'ACTIVO', ...(orden ? {} : tiposCliente) },
         select: { id_Persona: true },
       });
       if (!cliente) throw new NotFoundException('Cliente no encontrado o inactivo.');
@@ -896,8 +1017,8 @@ export class ManifiestosService {
       const esGkn = Object.hasOwn(body, 'es_gkn')
         ? body.es_gkn === true || body.es_gkn === 'true'
         : current.es_gkn;
-      if (!current.orden_venta_id && !esGkn)
-        throw new BadRequestException('Un manifiesto sin OV debe conservar la clasificación GKN.');
+      if (!current.orden_venta_id && !esGkn && !current.cliente_id)
+        throw new BadRequestException('Un manifiesto sin OV requiere un cliente para poder conciliarlo.');
       const formato_ust=formatoUST(body,current.formato_ust);
       const merged = { ...current, ...values, es_gkn: esGkn, formato_ust };
       if (current.no_Manifiesto && /^\d{3}[A-Z]{3}$/.test(current.no_Manifiesto) &&
@@ -1122,7 +1243,7 @@ export class ManifiestosService {
 
   async enviarCorreo(id: number, user: Usuario) {
     const item = await this.prisma.manifiestos.findUnique({
-      where: { id },
+      where: { id, ...manifiestoVigente },
       include: {
         cliente: {
           select: {
@@ -1210,11 +1331,11 @@ export class ManifiestosService {
   async documento(id: number, tipo: 'manifiesto' | 'llegada') {
     const item = tipo === 'manifiesto'
       ? await this.prisma.manifiestos.findUnique({
-          where: { id },
+          where: { id, ...manifiestoVigente },
           select: { documento_manifiesto_nombre: true, documento_manifiesto_mime: true, documento_manifiesto_contenido: true },
         })
       : await this.prisma.manifiestos.findUnique({
-          where: { id },
+          where: { id, ...manifiestoVigente },
           select: { documento_llegada_nombre: true, documento_llegada_mime: true, documento_llegada_contenido: true },
         });
     if (!item) throw new NotFoundException('Manifiesto no encontrado.');

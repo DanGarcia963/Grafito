@@ -33,7 +33,11 @@ type Manifest = {
 };
 type Product = { id_Produc_Mater: number; nombre_Producto: string; UM: string };
 type Catalogs = { datos_fijos_ust?: DatosFijosUST; productos: Product[]; operadores: Person[]; clientes: Client[]; ordenes: Omit<Order, 'estado' | 'tipo_venta' | 'materiales_recibidos'>[] };
-type ManifestModal = { version?:number; tipo: 'pdf' | 'firmaUST' | 'crear' | 'completo' | 'asignar' | 'pesaje' | 'verificar' | 'corregir' | 'resguardo'; manifest?: Manifest };
+type ManifestModal = { version?:number; tipo: 'pdf' | 'firmaUST' | 'crear' | 'completo' | 'conciliar' | 'asignar' | 'pesaje' | 'verificar' | 'corregir' | 'resguardo'; manifest?: Manifest };
+type AvailableOrder = Pick<Order, 'id' | 'folio' | 'cantidad' | 'unidad' | 'producto' | 'tipo_venta'> & {
+  orden_cliente: string | null; fecha_confirmacion: string | null; pedido_automatico: boolean;
+};
+const pendingOrder = (m: Manifest) => !m.es_gkn && !m.orden_venta_id;
 type Trace = {
   valida: boolean; ambigua: boolean; directa: boolean; por_consumo: boolean;
   recepciones: { id: number; folio: string; lotes_mp_ids: number[]; kg_entrada: string }[];
@@ -214,23 +218,77 @@ function OrderClientFields({ catalogs, register, complete = false }: {
   complete?: boolean;
 }) {
   const [orderId, setOrderId] = useState('');
+  const [gkn, setGkn] = useState(false);
   const order = catalogs.ordenes.find(o => String(o.id) === orderId);
   return <>
     <label className="sm:col-span-2">Orden de venta (opcional)
       <select name="orden_venta_id" className="field" value={orderId} onChange={e => setOrderId(e.target.value)}>
-        <option value="">Sin OV · {complete ? 'GKN independiente' : 'recepción independiente'}</option>
+        <option value="">Sin OV · conciliar después</option>
         {catalogs.ordenes.map(o => <option key={o.id} value={o.id}>{o.folio} · {o.cliente.nombre} · {o.cantidad} {o.unidad}</option>)}
       </select>
     </label>
     <div className="sm:col-span-2">
       {order ? <p>Cliente de la OV · {order.cliente.nombre}</p> :
-        <CatalogField kind="Cliente" register={register} required={complete}
+        <CatalogField kind="Cliente" register={register} required={complete || !gkn}
           options={catalogs.clientes.map(p => ({
             id: p.id_Persona,
             label: [p.nombre, p.crm_perfil_comercial?.correo || 'sin correo', '#' + p.id_Persona].join(' · '),
           }))} />}
+      {!order && <p className="mt-2 text-xs text-slate-400">
+        {gkn ? 'Para vincular una OV más adelante, selecciona un cliente.' :
+          'Selecciona el cliente. SHyMA podrá conciliar una OV de ese cliente cuando Ventas la confirme.'}
+      </p>}
     </div>
+    {!complete && <label className="flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-950 p-3 text-xs sm:col-span-2">
+      <input type="checkbox" name="es_gkn" checked={gkn} onChange={e => setGkn(e.target.checked)} />
+      Es GKN · enviar directamente a Recolección
+    </label>}
   </>;
+}
+
+function ReconcileOrder({ manifest, busy, onSubmit }: {
+  manifest: Manifest; busy: boolean; onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+}) {
+  const [orders, setOrders] = useState<AvailableOrder[] | null>(null);
+  const [failure, setFailure] = useState('');
+  const [selected, setSelected] = useState('');
+  const order = orders?.find(o => String(o.id) === selected);
+  useEffect(() => {
+    let cancelled = false;
+    void pedir(`/api/manifiestos/${manifest.id}/ordenes-disponibles`, undefined, 'GET')
+      .then(result => { if (!cancelled) setOrders(result.data); })
+      .catch(error => { if (!cancelled) setFailure(error instanceof Error ? error.message : 'No se pudieron consultar las órdenes.'); });
+    return () => { cancelled = true; };
+  }, [manifest.id]);
+
+  return <form onSubmit={onSubmit} className="space-y-4 text-sm">
+    <div className="rounded-lg border border-slate-700 bg-slate-950 p-3">
+      <p className="font-semibold">{manifest.cliente?.nombre}</p>
+      <p className="mt-1 text-xs text-slate-300">{manifest.nombre_residuo ?? 'Residuo pendiente'} · {stages.find(s => s.id === manifest.estado)?.label}</p>
+      <p className="mt-1 text-xs text-slate-400">Compra del manifiesto · {manifest.numero_compra ?? 'Sin capturar'}
+        {manifest.peso_llegada && ` · Llegada de ${manifest.peso_llegada} kg`}</p>
+    </div>
+    {failure ? <p role="alert" className="text-rose-300">{failure}</p>
+      : !orders ? <p role="status">Consultando órdenes confirmadas…</p>
+      : !orders.length ? <p role="status" className="text-amber-200">Este cliente no tiene órdenes disponibles. Verifica que Ventas haya confirmado la OV y que no exista otro manifiesto en proceso para esa orden.</p>
+      : <label className="block">Orden de venta confirmada
+        <select required name="orden_venta_id" className="field" disabled={busy} value={selected} onChange={e => setSelected(e.target.value)}>
+          <option value="">Selecciona la OV</option>
+          {orders.map(o => <option key={o.id} value={o.id}>{o.folio} · {o.orden_cliente ?? 'Sin compra'} · {o.producto.nombre_Producto} · {o.cantidad} {o.unidad}</option>)}
+        </select>
+      </label>}
+    {order && <div className="space-y-2 rounded-lg border border-cyan-900 bg-cyan-950/40 p-3 text-xs text-slate-200">
+      <p className="font-semibold text-cyan-200">{order.folio} · {order.producto.nombre_Producto} · {order.cantidad} {order.unidad}</p>
+      <p>Compra de la OV · {order.orden_cliente ?? 'Sin capturar'} · Confirmada el {showDate(order.fecha_confirmacion)}</p>
+      {manifest.numero_compra && order.orden_cliente && manifest.numero_compra !== order.orden_cliente &&
+        <p className="text-amber-200">Los números de compra son distintos. Verifica que la orden corresponda a este viaje antes de confirmar.</p>}
+      {order.pedido_automatico && <p>El pedido automático de Ventas se integrará en este manifiesto y dejará de aparecer como tarjeta aparte.</p>}
+      <p>Se conservarán el folio, la etapa, las firmas y los documentos. La vinculación quedará registrada en la bitácora.</p>
+    </div>}
+    {!!orders?.length && <button disabled={!order || busy} className="w-full rounded-lg bg-cyan-700 px-3 py-2 font-semibold hover:bg-cyan-600 disabled:opacity-50">
+      {busy ? 'Conciliando…' : order ? `Confirmar vínculo con ${order.folio}` : 'Confirmar vínculo'}
+    </button>}
+  </form>;
 }
 
 function ProductField({ products, current, register }: {
@@ -353,6 +411,7 @@ export default function ManifiestosPage() {
   const [manifests, setManifests] = useState<Manifest[]>([]);
   const [catalogs, setCatalogs] = useState<Catalogs>({ productos: [], operadores: [], clientes: [], ordenes: [] });
   const [search, setSearch] = useState('');
+  const [onlyPending, setOnlyPending] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState<number | null>(null);
@@ -405,11 +464,12 @@ export default function ManifiestosPage() {
   }, [modal?.tipo, modal?.manifest?.id, modal?.manifest?.orden_venta_id]);
 
   const filtered = useMemo(() => manifests.filter(m => {
+    if (onlyPending && !pendingOrder(m)) return false;
     if (!search.trim()) return true;
     const q = search.toLocaleLowerCase();
-    return [m.no_Manifiesto, m.razon_social_generadora, m.nombre_residuo, m.orden_venta?.folio, m.orden_venta?.cliente.nombre, m.transportista]
+    return [m.no_Manifiesto, m.razon_social_generadora, m.nombre_residuo, m.cliente?.nombre, m.orden_venta?.folio, m.orden_venta?.cliente.nombre, m.transportista]
       .some(v => String(v ?? '').toLocaleLowerCase().includes(q));
-  }), [manifests, search]);
+  }), [manifests, onlyPending, search]);
 
   const act = async (id: number, path: string, body?: unknown) => {
     setBusy(id); setError(''); setNotice('');
@@ -539,7 +599,7 @@ export default function ManifiestosPage() {
       <div>
         <p className="text-sm font-semibold uppercase tracking-[.18em] text-cyan-400">Operación · Manifiestos</p>
         <h1 className="mt-1 text-3xl font-bold">Seguimiento de manifiestos</h1>
-        <p className="mt-2 max-w-3xl text-sm text-slate-400">Cada tarjeta solo habilita la acción del área responsable de su etapa. Las ventas confirmadas generan un manifiesto en Pedido; SHyMA puede registrar entradas GKN sin OV.</p>
+        <p className="mt-2 max-w-3xl text-sm text-slate-400">SHyMA puede registrar el manifiesto sin OV y conciliarlo cuando Ventas confirme la orden del cliente.</p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <span className="rounded-full border border-cyan-900 bg-cyan-950/60 px-3 py-1.5 text-xs text-cyan-200">Sesión: {roleLabel[area] ?? area}</span>
@@ -560,6 +620,10 @@ export default function ManifiestosPage() {
 
     <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
       <p className="text-sm text-slate-400">{filtered.length} manifiestos · {manifests.filter(m => m.estado === 'RESGUARDO' && m.resguardado_en).length} con PDF resguardado</p>
+      <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-amber-800 bg-amber-950/40 px-3 py-2 text-xs text-amber-200">
+        <input type="checkbox" checked={onlyPending} onChange={e => setOnlyPending(e.target.checked)} className="accent-amber-400" />
+        Solo pendientes de OV ({manifests.filter(pendingOrder).length})
+      </label>
       <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Buscar por folio, cliente, manifiesto o residuo" className="w-full max-w-lg rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm outline-none focus:border-cyan-600" />
     </div>
 
@@ -576,7 +640,9 @@ export default function ManifiestosPage() {
             {cards.map(m => <article key={m.id} className="rounded-xl border border-slate-700 bg-slate-950/80 p-3 shadow-sm">
               <div className="flex items-start justify-between gap-2">
                 <div><p className="text-[10px] uppercase tracking-wider text-cyan-400">{m.no_Manifiesto ?? 'Pendiente de número'}</p><h3 className="mt-1 break-words font-semibold">{m.orden_venta?.folio ?? `Manifiesto #${m.id}`}</h3></div>
-                <span className={`shrink-0 rounded-full px-2 py-1 text-[10px] ${m.es_gkn ? 'bg-violet-950 text-violet-200' : 'bg-slate-800 text-slate-300'}`}>{m.es_gkn ? 'GKN' : 'OV'}</span>
+                {pendingOrder(m)
+                  ? <span className="shrink-0 rounded-full bg-amber-950 px-2 py-1 text-[10px] text-amber-200">Pendiente de OV</span>
+                  : <span className={`shrink-0 rounded-full px-2 py-1 text-[10px] ${m.es_gkn ? 'bg-violet-950 text-violet-200' : 'bg-slate-800 text-slate-300'}`}>{m.es_gkn ? 'GKN' : 'OV'}</span>}
               </div>
               <dl className="mt-3 space-y-1.5 text-xs">
                 <div className="flex justify-between gap-2"><dt className="text-slate-500">Generador</dt><dd className="text-right text-slate-300">{m.razon_social_generadora ?? m.orden_venta?.cliente.nombre ?? '—'}</dd></div>
@@ -588,6 +654,11 @@ export default function ManifiestosPage() {
               </dl>
               {(m.orden_venta || m.cliente) && <p className="mt-3 rounded-lg border border-slate-800 bg-slate-900 p-2 text-[11px] text-slate-400">{m.orden_venta?.cliente.nombre ?? m.cliente?.nombre}{area === 'seguridad' && ((m.cliente?.crm_perfil_comercial?.correo ?? m.orden_venta?.cliente.crm_perfil_comercial?.correo) ? ` · ${m.cliente?.crm_perfil_comercial?.correo ?? m.orden_venta?.cliente.crm_perfil_comercial?.correo}` : ' · sin correo registrado')}{m.orden_venta && <> · Compra {m.numero_compra ?? m.orden_venta.orden_cliente} · Recepción {m.orden_venta.materiales_recibidos?.length ? 'con vínculo directo' : 'revisar trazabilidad física en SHyMA'}</>}</p>}
               {m.motivo_correccion && <p className="mt-3 whitespace-pre-line rounded-lg border border-amber-900/70 bg-amber-950/40 p-2 text-[11px] text-amber-200">Observaciones SHyMA: {m.motivo_correccion}</p>}
+              {area === 'seguridad' && !m.orden_venta_id && m.cliente && <button type="button" disabled={busy !== null}
+                onClick={() => { setError(''); setNotice(''); setModal({ tipo: 'conciliar', manifest: m }); }}
+                className="mt-3 w-full rounded-lg border border-amber-800 bg-amber-950/50 px-3 py-2 text-xs font-semibold text-amber-200 hover:bg-amber-900">
+                Conciliar OV
+              </button>}
               {!m.es_gkn && <button onClick={()=>setModal({tipo:'pdf',manifest:m})} className="mt-2 w-full rounded bg-teal-900 p-2 text-xs">Ver manifiesto UST · PDF</button>}
               {m.eventos.filter(e=>e.accion==='RECTIFICACION_REQUIERE_FIRMAS'&&e.datos?.archivo).map(e=><button key={e.id} onClick={()=>setModal({tipo:'pdf',manifest:m,version:Number(e.datos?.archivo)})} className="mt-2 block text-xs text-amber-200">Ver versión anterior · {showDate(e.creado_en)}</button>)}
               {m.documento_llegada_nombre && <button onClick={() => void download(m.id, 'llegada', m.documento_llegada_nombre!)} className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-slate-700 px-2 py-1.5 text-[11px] text-slate-300 hover:bg-slate-800"><ArrowDownToLine size={13} /> Documento de llegada</button>}
@@ -612,7 +683,7 @@ export default function ManifiestosPage() {
               <details className="mt-3 border-t border-slate-800 pt-2"><summary className="cursor-pointer text-[11px] text-slate-500">Bitácora · {m.eventos.length}</summary>
                 <ol className="mt-2 space-y-2">{m.eventos.map(event => <li key={event.id} className="border-l border-slate-700 pl-2 text-[10px]"><span className="text-slate-300">{event.accion.replaceAll('_', ' ')}{event.accion === 'REGISTRO_COMPLETO_POR_SHYMA' && event.estado_nuevo && (
                   <> → {stages.find(stage => stage.id === event.estado_nuevo)?.label ?? event.estado_nuevo}</>
-                )}</span><span className="block text-slate-500">{event.actor?.nombre ?? event.actor_usuario} · {showDate(event.creado_en)}</span></li>)}</ol>
+                )}{event.accion === 'OV_CONCILIADA' && ` · ${event.datos?.folio_orden ?? ''}`}</span><span className="block text-slate-500">{event.actor?.nombre ?? event.actor_usuario} · {showDate(event.creado_en)}</span></li>)}</ol>
               </details>
             </article>)}
           </div>
@@ -620,11 +691,11 @@ export default function ManifiestosPage() {
       })}
     </div>}
     {modal && <FloatingModal
-      title={modal.tipo==='pdf'?'Manifiesto UST':modal.tipo==='firmaUST'?'Firma del destinatario':modal.tipo === 'crear' ? 'Crear solicitud para Recolección' : modal.tipo === 'completo' ? 'Registrar manifiesto completo' : modal.tipo === 'asignar' ? 'Asignar operador y generar folio' : modal.tipo === 'pesaje' ? 'Registrar pesaje de llegada' : modal.tipo === 'verificar' ? 'Checklist SHyMA' : modal.tipo === 'corregir' ? 'Corregir datos del manifiesto' : 'Guardar manifiesto en resguardo'}
+      title={modal.tipo === 'conciliar' ? 'Conciliar OV' : modal.tipo==='pdf'?'Manifiesto UST':modal.tipo==='firmaUST'?'Firma del destinatario':modal.tipo === 'crear' ? 'Crear solicitud para Recolección' : modal.tipo === 'completo' ? 'Registrar manifiesto completo' : modal.tipo === 'asignar' ? 'Asignar operador y generar folio' : modal.tipo === 'pesaje' ? 'Registrar pesaje de llegada' : modal.tipo === 'verificar' ? 'Checklist SHyMA' : modal.tipo === 'corregir' ? 'Corregir datos del manifiesto' : 'Guardar manifiesto en resguardo'}
       description={modal.manifest ? `${modal.manifest.no_Manifiesto ?? `Manifiesto #${modal.manifest.id}`} · ${modal.manifest.orden_venta?.folio ?? (modal.manifest.es_gkn ? 'GKN' : 'Sin OV')}` : modal.tipo === 'crear' ? 'La solicitud queda en Pedido/Recolección para que las áreas continúen el flujo.' : 'SHyMA registra los datos y el expediente en una sola captura.'}
       onClose={() => setModal(null)}
       closeDisabled={busy !== null}
-      size="xl"
+      size={modal.tipo === 'conciliar' ? 'md' : 'xl'}
       theme="dark"
     >
       {error && <p role="alert" className="mb-3 rounded-lg border border-red-900 bg-red-950/70 p-3 text-sm text-red-200">{error}</p>}
@@ -632,14 +703,17 @@ export default function ManifiestosPage() {
       {modal.tipo==='firmaUST'&&modal.manifest&&<FirmaUST busy={busy!==null} onConfirm={async body=>{
         const m=modal.manifest!;if(await act(m.id,'/api/manifiestos/'+m.id+'/firmar',{...body,actualizado:m.actualizado_en}))setModal(null);
       }}/>}
+      {modal.tipo === 'conciliar' && modal.manifest && area === 'seguridad' &&
+        <ReconcileOrder key={modal.manifest.id} manifest={modal.manifest} busy={busy !== null}
+          onSubmit={submitForm(modal.manifest.id, `/api/manifiestos/${modal.manifest.id}/conciliar-ov`,
+            form => ({ orden_venta_id: form.get('orden_venta_id'), actualizado: modal.manifest?.actualizado_en }))} />}
       {modal.tipo === 'crear' && <form onSubmit={create}><fieldset disabled={busy !== null} className="grid gap-3 sm:grid-cols-2">
         <OrderClientFields catalogs={catalogs} register={area === 'seguridad' ? registerClient : undefined} />
         <label>Razón social generadora<input name="razon_social_generadora" required maxLength={200} className="field" /></label>
         <ProductField products={catalogs.productos} register={area === 'seguridad' ? registerProduct : undefined} />
         <label>Peso previsto del material a recibir (kg, opcional)<input name="peso_pedido" type="number" min="0.0001" step="0.0001" className="field" /></label>
-        <label className="flex items-center gap-2 self-end rounded-lg border border-slate-700 bg-slate-950 p-3 text-xs"><input type="checkbox" name="es_gkn" /> Es GKN (obligatorio si no hay OV)</label>
         <DestinatarioUST datos={catalogs.datos_fijos_ust} />
-        <p className="text-xs text-slate-400 sm:col-span-2">El folio se genera al pasar a Recolección. Para GKN se asigna al guardar esta solicitud. Sin OV, selecciona el cliente y marca GKN.</p>
+        <p className="text-xs text-slate-400 sm:col-span-2">Logística asigna el operador y genera el folio al pasar a Recolección. Para GKN el folio se asigna al guardar esta solicitud.</p>
         <button disabled={busy === 0} className="rounded-lg bg-cyan-700 px-4 py-2 font-semibold hover:bg-cyan-600 disabled:opacity-50 sm:col-span-2">Crear solicitud para Recolección</button>
       </fieldset></form>}
       {modal.tipo === 'completo' && <form onSubmit={createComplete} encType="multipart/form-data" className="space-y-4">

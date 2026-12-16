@@ -1,5 +1,9 @@
 import { Prisma } from '@prisma/client';
 
+// Se conserva el historial de la tarjeta automática de Ventas al integrarla en otro expediente.
+export const PEDIDO_INTEGRADO = 'PEDIDO_INTEGRADO';
+export const manifiestoVigente = { eventos: { none: { accion: PEDIDO_INTEGRADO } } } as const;
+
 export const ETAPAS_MANIFIESTO = [
   'PEDIDO',
   'RECOLECCION',
