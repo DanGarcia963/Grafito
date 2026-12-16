@@ -6,11 +6,20 @@ export type Usuario = { usuario: string; area: Area; personaId: number; expira: 
 export class AuthService {
  private readonly sesiones = new Map<string, Usuario>();
  private readonly intentos = new Map<string, { n: number; hasta: number }>();
- login(body: any, origen: string, operador?: {personaId:number; salt:string; hash:string}) {
+ login(body:any, origen:string){
+  if(body?.area==='operador')throw new UnauthorizedException('Se requiere validar al operador.');
+  return this.crearSesion(this.autenticar(body,origen),origen);
+ }
+ async loginOperador(body:any,origen:string,activo:(id:number)=>Promise<boolean>){
+  const sesion=this.autenticar({...body,area:'operador'},origen);
+  if(!await activo(sesion.personaId))throw new UnauthorizedException('Operador no disponible o inactivo.');
+  return this.crearSesion(sesion,origen);
+ }
+ private autenticar(body:any,origen:string):Usuario {
   let cuentas: any[];
   // Aislar cuentas externas: nunca leerlas desde UST_USUARIOS_JSON.
   const variable = body?.area === 'cliente' ? 'UST_CLIENTES_JSON' : 'UST_USUARIOS_JSON';
-  try { cuentas = body?.area==="operador" ? [{usuario: operador ? "op-"+operador.personaId : null, areas:["operador"], ...operador}] : JSON.parse(process.env[variable] || '[]'); if (!Array.isArray(cuentas) || !cuentas.length) throw new Error(); }
+  try { cuentas = JSON.parse(process.env[variable] || '[]'); if (!Array.isArray(cuentas) || !cuentas.length) throw new Error(); }
   catch { throw new ServiceUnavailableException('Configura las cuentas del servidor antes de iniciar sesión.'); }
   const ahora=Date.now();
   for (const [k,v] of this.sesiones) if(v.expira<=ahora)this.sesiones.delete(k);
@@ -29,6 +38,9 @@ export class AuthService {
   // El área de cliente se asocia exclusivamente con su personaId de CLIENTE.
   // Nunca aceptar el cliente desde el navegador como límite de autorización.
   const sesion:Usuario={usuario:cuenta.usuario,area:body.area,personaId:cuenta.personaId,expira:ahora+8*60*60*1000};
+  return sesion;
+ }
+ private crearSesion(sesion:Usuario,clave:string){
   const token=randomBytes(32).toString('hex');this.sesiones.set(token,sesion);this.intentos.delete(clave);
   return {success:true,token,...sesion};
  }

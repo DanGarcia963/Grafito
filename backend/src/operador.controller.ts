@@ -1,5 +1,5 @@
 import { Controller, Get, Post, Body, Req, Param, ParseIntPipe, UseGuards, Header, StreamableFile, BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
-import { createHash, randomBytes, scryptSync } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import type { Prisma, manifiestos } from '@prisma/client';
 import { AuthGuard, Areas } from './auth/auth.guard';
 import type { Usuario } from './auth/auth.service';
@@ -41,20 +41,8 @@ const include={operador:{select:{nombre:true}}};
 @Areas('operador')
 export class OperadorController {
  constructor(private db:PrismaService,private eventos:EventsGateway){}
- @Post('cuentas/:id') @Areas('logistica')
- async crearCuenta(@Param('id',ParseIntPipe) id:number,@Req() req:R,@Body('password') password:unknown){
-  if(typeof password!=='string'||password.trim().length<12||password.length>128)
-   throw new BadRequestException('Usa una contraseña de 12 a 128 caracteres.');
-  const salt=randomBytes(16).toString('hex'), hash=scryptSync(password,salt,64).toString('hex');
-  const n=await this.db.$executeRaw`insert into operador_accesos(persona_id,salt,hash,invitado_por)
-   select "id_Persona",${salt},${hash},${req.usuario.personaId}
-   from personas where "id_Persona"=${id} and estatus='ACTIVO' and (upper(tipo_persona) in ('OPERADOR','CHOFER','CONDUCTOR','TRANSPORTISTA','OPERADOR_TRANSPORTE') or exists(select 1 from manifiestos where operador_id=${id}))
-   on conflict(persona_id) do update set salt=excluded.salt,hash=excluded.hash,invitacion=null,vence=null,invitado_por=excluded.invitado_por where operador_accesos.hash is null`;
-  if(!n)throw new ConflictException('Cuenta ya activa u operador no disponible.');
-  return {usuario:'op-'+id};
- }
  private async cuenta(u:Usuario){
-  const [c]=await this.db.$queryRaw<{firma:string|null;nombre:string}[]>`select firma,nombre from operador_accesos join personas on "id_Persona"=persona_id where persona_id=${u.personaId} and hash is not null and estatus='ACTIVO'`;
+  const [c]=await this.db.$queryRaw<{firma:string|null;nombre:string}[]>`select a.firma,p.nombre from personas p left join operador_accesos a on a.persona_id=p."id_Persona" where p."id_Persona"=${u.personaId} and p.estatus='ACTIVO' and upper(p.tipo_persona) in ('OPERADOR','CHOFER','CONDUCTOR','TRANSPORTISTA','OPERADOR_TRANSPORTE')`;
   if(!c)throw new ForbiddenException();
   return c;
  }
@@ -69,7 +57,7 @@ export class OperadorController {
  async perfil(@Req() req:R,@Body() b:any){
   await this.cuenta(req.usuario);
   const firma=b.imagen===null?null:trazo(b.imagen);
-  await this.db.$executeRaw`update operador_accesos set firma=${firma} where persona_id=${req.usuario.personaId}`;
+  await this.db.$executeRaw`insert into operador_accesos(persona_id,invitado_por,firma) values(${req.usuario.personaId},${req.usuario.personaId},${firma}) on conflict(persona_id) do update set firma=excluded.firma`;
   return {ok:true};
  }
  @Get(':id/pdf') @Areas('operador','logistica','almacen','seguridad','contaduria') @Header('Cache-Control','no-store')

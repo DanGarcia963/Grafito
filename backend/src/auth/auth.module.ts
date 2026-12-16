@@ -8,8 +8,10 @@ class AuthController {
  @Post('login') async login(@Body() body:any,@Req() req:any){
   if(body?.area==='cliente') throw new ForbiddenException('Utiliza el acceso exclusivo para clientes.');
   if(body?.area==='operador'){
-   const [cuenta]=await this.db.$queryRaw<{personaId:number;salt:string;hash:string}[]>`select persona_id as "personaId",salt,hash from operador_accesos join personas on "id_Persona"=persona_id where estatus='ACTIVO' and hash is not null and 'op-'||persona_id::text=${String(body.usuario).trim()}`;
-   return this.auth.login(body,req.ip||'local',cuenta);
+   return this.auth.loginOperador(body,req.ip||'local',async id=>{
+    const [p]=await this.db.$queryRaw<{ok:boolean}[]>`select true as ok from personas where "id_Persona"=${id} and estatus='ACTIVO' and upper(tipo_persona) in ('OPERADOR','CHOFER','CONDUCTOR','TRANSPORTISTA','OPERADOR_TRANSPORTE')`;
+    return p?.ok===true;
+   });
   }
   return this.auth.login(body,req.ip||'local');
  }
