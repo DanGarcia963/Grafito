@@ -1238,6 +1238,7 @@ model crm_pedidos_preparacion_detalles {
 /// Un manifiesto puede nacer de una OV o ser capturado por SHyMA para una entrada GKN sin OV.
 /// Los documentos se almacenan en bytea siguiendo el patrón de adjuntos ya usado por el sistema.
 model manifiestos {
+  formato_ust Json @default("{}")
   id                             Int                  @id @default(autoincrement())
   no_Manifiesto                  String?              @unique(map: "uq_manifiestos_numero") @db.VarChar(100)
   fecha_Expedicion               DateTime?            @db.Date

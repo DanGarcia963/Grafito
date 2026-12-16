@@ -1,3 +1,24 @@
+import { ficha, trazo } from './operador.controller';
+import { createHash, randomUUID } from 'node:crypto';
+import { camposUST, pdfRecoleccion, type Datos, type Firma } from './recoleccion.pdf';
+type RegistroUST={operador:Firma;generador:Firma;pdf:Uint8Array;huella:string;version:string;datos:Datos};
+function formatoUST(body:Record<string,unknown>, previo:Prisma.JsonValue={}):Datos {
+ const d={...((previo||{}) as Datos)};
+ for(const k of [...Object.keys(camposUST),'observaciones']){
+  const value=body['ust_'+k];if(typeof value!=='string')continue;
+  const v=value.trim();
+  if(v.length>180)throw new BadRequestException('El campo '+k+' supera 180 caracteres.');
+  d[k]=v;
+ }
+ for(const i of [1,2,3]){
+  const cantidad=d['cantidad_'+i];
+  if(cantidad&&(!/^\d+(\.\d{1,4})?$/.test(cantidad)||Number(cantidad)<=0))throw new BadRequestException('Cantidad incorrecta en el renglón '+i);
+  if(i>1&&[d['capacidad_'+i],d['tipo_'+i],cantidad,d['unidad_'+i],d['residuo_'+i]].some(Boolean)&&
+   !(d['residuo_'+i]&&d['capacidad_'+i]&&d['tipo_'+i]&&cantidad&&d['unidad_'+i]))throw new BadRequestException('Completa todos los campos del residuo '+i);
+ }
+ if((d.residuo_2||d.residuo_3)&&(!d.cantidad_1||!d.unidad_1))throw new BadRequestException('Desglosa la cantidad y unidad del primer residuo.');
+ return d;
+}
 import {
   BadRequestException,
   ConflictException,
@@ -177,7 +198,7 @@ export class ManifiestosService {
   }
 
   async listar(user: Usuario) {
-    const data = await this.prisma.manifiestos.findMany({
+    const filas = await this.prisma.manifiestos.findMany({
       omit: {
         documento_llegada_contenido: true,
         documento_manifiesto_contenido: true,
@@ -221,6 +242,8 @@ export class ManifiestosService {
       },
       orderBy: [{ actualizado_en: 'desc' }, { id: 'desc' }],
     });
+    const firmados=new Set((await this.prisma.$queryRaw<{manifiesto_id:number}[]>`select manifiesto_id from manifiesto_recolecciones where confirmado is not null`).map(x=>x.manifiesto_id));
+    const data=filas.map(m=>({...m,firmas_ust:firmados.has(m.id)}));
     if (user.area === 'seguridad') return { success: true, data };
     const ocultarCorreo = (persona: any) => persona
       ? {
@@ -607,6 +630,7 @@ export class ManifiestosService {
         throw new BadRequestException('El peso de llegada difiere más de 500 kg del peso del pedido. Usa el flujo de pesaje para revisarlo.');
 
       const data: Prisma.manifiestosUncheckedCreateInput = {
+        formato_ust: formatoUST(body),
         fecha_Expedicion: fecha,
         // Enviar a una etapa no acredita el checklist, la firma ni el resguardo del PDF.
         estado: destino,
@@ -671,6 +695,7 @@ export class ManifiestosService {
       const updated = await tx.manifiestos.update({
         where: { id },
         data: {
+          formato_ust: formatoUST(body,current.formato_ust),
           no_Manifiesto: numero,
           fecha_Expedicion: fecha,
           operador_id: operadorId,
@@ -729,6 +754,7 @@ export class ManifiestosService {
       const updated = await tx.manifiestos.update({
         where: { id },
         data: {
+          formato_ust: formatoUST({ust_observaciones:body.ust_observaciones},current.formato_ust),
           peso_llegada: peso,
           ...(file ? {
             documento_llegada_nombre: this.nombreArchivo(file.originalname),
@@ -866,7 +892,8 @@ export class ManifiestosService {
         : current.es_gkn;
       if (!current.orden_venta_id && !esGkn)
         throw new BadRequestException('Un manifiesto sin OV debe conservar la clasificación GKN.');
-      const merged = { ...current, ...values, es_gkn: esGkn };
+      const formato_ust=formatoUST(body,current.formato_ust);
+      const merged = { ...current, ...values, es_gkn: esGkn, formato_ust };
       const required: [string | null, string][] = [
         [merged.razon_social_generadora, 'Razón social de la empresa generadora'],
         [merged.nombre_residuo, 'Nombre del residuo'],
@@ -884,6 +911,19 @@ export class ManifiestosService {
       if (faltantes.length)
         throw new BadRequestException(`Completa los datos antes de enviar el manifiesto: ${faltantes.join(', ')}.`);
 
+      const [registro]=await tx.$queryRaw<RegistroUST[]>`select * from manifiesto_recolecciones where manifiesto_id=${id} and confirmado is not null`;
+      if(registro){
+        if(esGkn!==current.es_gkn) throw new BadRequestException('Un traslado firmado no puede reclasificarse como externo.');
+        const operador=await tx.personas.findUnique({where:{id_Persona:current.operador_id!},select:{nombre:true}});
+        if(ficha({...merged,operador}).version!==registro.version){
+          const [archivo]=await tx.$queryRaw<{id:number}[]>`insert into manifiesto_versiones_ust(manifiesto_id,motivo,pdf,huella,version,evidencia)
+           select manifiesto_id,'Corrección de datos firmados',pdf,huella,version,jsonb_build_object('operador',operador,'generador',generador,'datos',datos) from manifiesto_recolecciones where manifiesto_id=${id} returning id`;
+          await tx.$executeRaw`delete from manifiesto_recolecciones where manifiesto_id=${id}`;
+          const actualizado=await tx.manifiestos.update({where:{id},data:{...values,formato_ust:{...formato_ust,revision:randomUUID()},estado:'RECOLECCION',checklist:Prisma.DbNull,motivo_correccion:'Rectificación documental. Volver a firmar sin repetir el viaje.'}});
+          await this.auditar(tx,actualizado,current.estado,'RECTIFICACION_REQUIERE_FIRMAS',user,{archivo:archivo.id});
+          return actualizado;
+        }
+      }
       if (destino === 'CONTADURIA') {
         const checklistActual = current.checklist && typeof current.checklist === 'object' && !Array.isArray(current.checklist)
           ? current.checklist as ChecklistManifiesto
@@ -951,7 +991,7 @@ export class ManifiestosService {
         const updated = await tx.manifiestos.update({
           where: { id },
           data: {
-            ...values,
+            ...values, formato_ust,
             ...(esGkn ? {
               transportista: null,
               transportista_autorizacion: null,
@@ -974,7 +1014,7 @@ export class ManifiestosService {
       const updated = await tx.manifiestos.update({
         where: { id },
         data: {
-          ...values,
+          ...values, formato_ust,
           ...(esGkn ? {
             transportista: null,
             transportista_autorizacion: null,
@@ -1000,22 +1040,40 @@ export class ManifiestosService {
     return {
       success: true,
       data: item,
-      mensaje: item.estado === 'CONTADURIA'
+      mensaje: item.estado==='RECOLECCION'?'Se archivó el PDF anterior. Solicita ambas firmas para la rectificación.':item.estado === 'CONTADURIA'
         ? 'Datos corregidos; el manifiesto pasó a Contaduría.'
         : 'Datos corregidos; el manifiesto volvió a validación SHyMA.',
     };
   }
 
-  async firmar(id: number, user: Usuario) {
+  async firmar(id: number, user: Usuario, body:Record<string,unknown>={}) {
     const item = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM manifiestos WHERE id = ${id} FOR UPDATE`;
       const current = await this.obtener(tx, id);
       this.exigirEstado(current, 'CONTADURIA');
+      const [r]=await tx.$queryRaw<RegistroUST[]>`select * from manifiesto_recolecciones where manifiesto_id=${id} and confirmado is not null`;
+      let archivo:Prisma.manifiestosUncheckedUpdateInput={};
+      let huella='';
+      if(!current.es_gkn&&r){
+        const nombre=String(body.nombre||'').trim(),cargo=String(body.cargo||'').trim();
+        if(body.acepto!==true||!nombre||nombre.length>150||!cargo||cargo.length>100)throw new BadRequestException('Confirma el nombre, cargo y autorización del destinatario.');
+        const imagen=trazo(body.imagen),sello=trazo(body.sello);
+        if([r.operador.imagen,r.generador.imagen,sello].includes(imagen))throw new BadRequestException('La firma del destinatario debe ser independiente.');
+        const ahora=new Date().toISOString();
+        const firma={nombre,cargo,imagen,metodo:body.metodo==='PNG'?'PNG':'TRAZO',fecha:ahora,recibido:ahora};
+        const operador=await tx.personas.findUnique({where:{id_Persona:current.operador_id!},select:{nombre:true}});
+        const f=ficha({...current,operador});
+        if(f.version!==r.version||!current.fecha_recepcion_almacen||current.peso_llegada==null||body.actualizado!==current.actualizado_en.toISOString())throw new ConflictException('Actualiza el manifiesto y revisa los datos antes de firmar.');
+        const pdf=pdfRecoleccion(f.datos,f.version,r.operador,r.generador,firma,sello);
+        huella=createHash('sha256').update(pdf).digest('hex');
+        await tx.$executeRaw`insert into manifiesto_versiones_ust(manifiesto_id,motivo,pdf,huella,version,evidencia) values(${id},'Firma del destinatario',${pdf},${huella},${f.version},${JSON.stringify({firma,sello,datos:f.datos,persona:user.personaId})}::jsonb)`;
+        archivo={documento_manifiesto_nombre:'Manifiesto-UST-'+id+'.pdf',documento_manifiesto_mime:'application/pdf',documento_manifiesto_contenido:new Uint8Array(pdf)};
+      }
       const updated = await tx.manifiestos.update({
         where: { id },
-        data: { estado: 'RESGUARDO', firmado_por_persona_id: user.personaId, firmado_en: new Date() },
+        data: { ...archivo, estado: 'RESGUARDO', firmado_por_persona_id: user.personaId, firmado_en: new Date() },
       });
-      await this.auditar(tx, updated, current.estado, 'FIRMA_CONTADURIA', user);
+      await this.auditar(tx, updated, current.estado, 'FIRMA_CONTADURIA', user,huella?{huella}:undefined);
       return updated;
     });
     this.notificar(id);
@@ -1028,6 +1086,7 @@ export class ManifiestosService {
       await tx.$queryRaw`SELECT id FROM manifiestos WHERE id = ${id} FOR UPDATE`;
       const current = await this.obtener(tx, id);
       this.exigirEstado(current, 'RESGUARDO');
+      if(file&&(await tx.$queryRaw<unknown[]>`select 1 from manifiesto_versiones_ust where manifiesto_id=${id} and motivo='Firma del destinatario'`).length)throw new ConflictException('El PDF firmado se conserva sin sustituciones.');
       if (!file && !current.documento_manifiesto_contenido)
         throw new BadRequestException('Adjunta el documento PDF final del manifiesto.');
       const updated = await tx.manifiestos.update({

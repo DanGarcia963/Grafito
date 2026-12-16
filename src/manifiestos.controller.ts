@@ -151,8 +151,8 @@ export class ManifiestosController {
 
   @Post(':id/firmar')
   @Areas('contaduria')
-  firmar(@Param('id', ParseIntPipe) id: number, @Req() request: any) {
-    return this.service.firmar(id, request.usuario);
+  firmar(@Param('id', ParseIntPipe) id: number, @Body() body: Record<string, unknown>, @Req() request: any) {
+    return this.service.firmar(id, request.usuario, body);
   }
 
   @Post(':id/resguardo')
