@@ -89,13 +89,6 @@ US Technologies </h1>
       required
     />
 
-    {area==='operador' && <details className="mb-4 text-sm text-teal-800"><summary>Activar mi cuenta de operador</summary>
-      <p>Escribe arriba tu nueva contraseña (12 a 128 caracteres) y pega el código de Logística.</p>
-      <input id="invitacion" autoComplete="off" placeholder="Código de activación" className="border p-2 w-full" />
-      <button type="button" className="p-2 font-bold" onClick={async()=>{
-        try{const {usuario}=await pedir('/api/auth/operador/activar',{codigo:(document.getElementById('invitacion') as HTMLInputElement).value.trim(),password});setUsuario(usuario);setError('Cuenta activada. Tu usuario es '+usuario+'. Pulsa Entrar.');}
-        catch(err){setError(err instanceof Error?err.message:'Revisa tu invitación');}
-      }}>Activar cuenta</button></details>}
     {error && (
       <p className="text-sm text-red-600 mb-4">
         {error}
