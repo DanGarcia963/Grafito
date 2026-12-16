@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 export const ETAPAS_MANIFIESTO = [
   'PEDIDO',
   'RECOLECCION',
+  'EN_TRANSITO',
   'PESAJE',
   'VERIFICAR_DATOS',
   'CORRECCION_DATOS',
@@ -15,6 +16,7 @@ export type EtapaManifiesto = (typeof ETAPAS_MANIFIESTO)[number];
 export const ROLES_ETAPA: Record<EtapaManifiesto, string> = {
   PEDIDO: 'logistica',
   RECOLECCION: 'almacen',
+  EN_TRANSITO: 'almacen',
   PESAJE: 'almacen',
   VERIFICAR_DATOS: 'seguridad',
   CORRECCION_DATOS: 'logistica',
