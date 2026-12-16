@@ -7,6 +7,7 @@ import { PrismaService } from './prisma.service';
 import { EventsGateway } from './events.gateway';
 import { camposUST, pdfRecoleccion, type Firma, type Datos } from './recoleccion.pdf';
 import { DESTINO_UST, FORMATO_FIJO_UST } from './manifiestos.emision';
+import { manifiestoVigente } from './manifiestos.logic';
 
 type R = {usuario:Usuario};
 type Viaje = manifiestos & {operador:{nombre:string}|null};
@@ -75,7 +76,7 @@ export class OperadorController {
  async pdf(@Req() req:R,@Param('id',ParseIntPipe) id:number){
   const u=req.usuario;
   if(u.area==='operador')await this.cuenta(u);
-  const m=await this.db.manifiestos.findFirst({where:{id,...(u.area==='operador'?{operador_id:u.personaId,es_gkn:false,estado:{in:['RECOLECCION','EN_TRANSITO']}}:{})},include});
+  const m=await this.db.manifiestos.findFirst({where:{id,...manifiestoVigente,...(u.area==='operador'?{operador_id:u.personaId,es_gkn:false,estado:{in:['RECOLECCION','EN_TRANSITO']}}:{})},include});
   if(!m)throw new NotFoundException();
   const [r]=await this.db.$queryRaw<(Registro&{pdf:Uint8Array|null})[]>`select * from manifiesto_recolecciones where manifiesto_id=${id}`;
   if(u.area==='operador' && r && r.operador_id!==u.personaId)throw new ForbiddenException();

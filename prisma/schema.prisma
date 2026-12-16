@@ -1235,7 +1235,7 @@ model crm_pedidos_preparacion_detalles {
   @@index([producto_id, tipo_prensa], map: "idx_crm_pedido_preparacion_detalle_producto_prensa")
 }
 
-/// Un manifiesto puede nacer de una OV o ser capturado por SHyMA para una entrada GKN sin OV.
+/// SHyMA puede registrar un manifiesto sin OV y conciliar después una orden del mismo cliente.
 /// Los documentos se almacenan en bytea siguiendo el patrón de adjuntos ya usado por el sistema.
 model manifiestos {
   formato_ust Json @default("{}")

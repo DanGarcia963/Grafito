@@ -95,6 +95,23 @@ export class ManifiestosController {
     return this.service.crearCompleto(body, files ?? {}, request.usuario);
   }
 
+  @Get(':id/ordenes-disponibles')
+  @Areas('seguridad')
+  @Header('Cache-Control', 'private, no-store')
+  ordenesDisponibles(@Param('id', ParseIntPipe) id: number) {
+    return this.service.ordenesDisponibles(id);
+  }
+
+  @Post(':id/conciliar-ov')
+  @Areas('seguridad')
+  conciliarOV(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() body: Record<string, unknown>,
+    @Req() request: any,
+  ) {
+    return this.service.conciliarOV(id, body, request.usuario);
+  }
+
   @Post(':id/asignar')
   @Areas('logistica')
   asignar(
