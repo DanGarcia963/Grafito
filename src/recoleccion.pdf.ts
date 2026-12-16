@@ -37,7 +37,7 @@ export function pdfRecoleccion(d:Datos,version:string,op?:Firma,gen?:Firma,dest?
  }
  marca('firma_generador',gen?.imagen);marca('firma_transportista',op?.imagen);
  marca('firma_destinatario',dest?.imagen,sello?1:0);marca('firma_destinatario',sello,2);
- if(!dest)escribir(op&&gen?'RECOLECCIÓN · PENDIENTE DE RECEPCIÓN FINAL':'BORRADOR · PENDIENTE DE FIRMAS',435,30,145,12);
+ if(!dest)escribir(op&&gen?'RECOLECCIÓN · PENDIENTE DE RECEPCIÓN FINAL':'BORRADOR · PENDIENTE DE FIRMAS',398,58,186,13);
  stream+='Q\n';
  // Revisión incremental sobre el fondo vectorial específico de esta plantilla.
  let pdf=Buffer.from(baseUST,'base64').toString('latin1');

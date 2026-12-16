@@ -6,11 +6,18 @@ import type { Usuario } from './auth/auth.service';
 import { PrismaService } from './prisma.service';
 import { EventsGateway } from './events.gateway';
 import { camposUST, pdfRecoleccion, type Firma, type Datos } from './recoleccion.pdf';
+import { DESTINO_UST, FORMATO_FIJO_UST } from './manifiestos.emision';
 
 type R = {usuario:Usuario};
 type Viaje = manifiestos & {operador:{nombre:string}|null};
 type Registro = {manifiesto_id:number;operador_id:number;version:string;datos:Datos;operador:Firma|null;generador:Firma|null;confirmado:Date|null};
 const sha=(v:string|Buffer)=>createHash('sha256').update(v).digest('hex');
+// Los pedidos anteriores al cambio también deben mostrar los valores fijos.
+// Desde la primera firma se usa exclusivamente la copia guardada del viaje.
+function borradorUST(m: Viaje, tieneFirmas: boolean) {
+ if (m.estado !== 'PEDIDO' && (m.estado !== 'RECOLECCION' || tieneFirmas)) return m;
+ return { ...m, ...DESTINO_UST, formato_ust: { ...(m.formato_ust as Datos), ...FORMATO_FIJO_UST } };
+}
 export function ficha(m:Viaje){
  const datos:Datos={
   'Folio':m.no_Manifiesto||'', 'Expedición':m.fecha_Expedicion?.toISOString().slice(0,10)||'',
@@ -51,7 +58,11 @@ export class OperadorController {
   const u=req.usuario,c=await this.cuenta(u);
   const viajes=await this.db.manifiestos.findMany({where:{operador_id:u.personaId,estado:{in:['RECOLECCION','EN_TRANSITO']},es_gkn:false},include,orderBy:{id:'desc'}});
   const firmas=await this.db.$queryRaw<Registro[]>`select r.manifiesto_id,r.version,r.operador,r.generador,r.confirmado from manifiesto_recolecciones r join manifiestos m on m.id=r.manifiesto_id where r.operador_id=${u.personaId} and m.operador_id=r.operador_id and not m.es_gkn and m.estado in ('RECOLECCION','EN_TRANSITO')`;
-  return {...c,viajes:viajes.map(m=>{const f=ficha(m),r=firmas.find(x=>x.manifiesto_id===m.id);return {...f,operador:r?.operador,generador:r?.generador,conflicto:!!r&&r.version!==f.version};})};
+  return {...c,viajes:viajes.map(m=>{
+   const r=firmas.find(x=>x.manifiesto_id===m.id);
+   const f=ficha(borradorUST(m,!!r));
+   return {...f,operador:r?.operador,generador:r?.generador,conflicto:!!r&&r.version!==f.version};
+  })};
  }
  @Post('perfil')
  async perfil(@Req() req:R,@Body() b:any){
@@ -68,7 +79,7 @@ export class OperadorController {
   if(!m)throw new NotFoundException();
   const [r]=await this.db.$queryRaw<(Registro&{pdf:Uint8Array|null})[]>`select * from manifiesto_recolecciones where manifiesto_id=${id}`;
   if(u.area==='operador' && r && r.operador_id!==u.personaId)throw new ForbiddenException();
-  const f=ficha(m);
+  const f=ficha(borradorUST(m,!!r));
   if(m.es_gkn)throw new NotFoundException('Este viaje usa el formato externo.');
   const copia=m.estado==='RESGUARDO'&&m.documento_manifiesto_contenido?Buffer.from(m.documento_manifiesto_contenido):
    r?.pdf&&m.estado==='EN_TRANSITO'?Buffer.from(r.pdf):
@@ -88,8 +99,9 @@ export class OperadorController {
    await tx.$queryRaw`select id from manifiestos where id=${id} for update`;
    const m=await tx.manifiestos.findFirst({where:{id,operador_id:u.personaId,es_gkn:false},include});
    if(!m)throw new NotFoundException('Viaje no asignado.');
-   const f=ficha(m);
    const [prev]=await tx.$queryRaw<Registro[]>`select manifiesto_id,operador_id,version,operador,generador,confirmado from manifiesto_recolecciones where manifiesto_id=${id}`;
+   const borrador=borradorUST(m,!!prev);
+   const f=ficha(borrador);
    if(prev?.confirmado&&prev.version===b.version&&prev.operador_id===u.personaId&&b.confirmar===true)return;
    if(m.estado!=='RECOLECCION'||b.version!==f.version||(prev&&prev.version!==f.version))throw new ConflictException('Cambió la asignación o el documento. Consulta a Logística.');
    const firmas={operador:prev?.operador||null,generador:prev?.generador||null};
@@ -116,7 +128,10 @@ export class OperadorController {
     values(${id},${u.personaId},${f.version},${JSON.stringify(f.datos)}::jsonb,${operador?JSON.stringify(operador):null}::jsonb,${generador?JSON.stringify(generador):null}::jsonb,${fin?new Date():null},${pdf},${huella})
     on conflict(manifiesto_id) do update set operador=excluded.operador,generador=excluded.generador,confirmado=excluded.confirmado,pdf=excluded.pdf,huella=excluded.huella`;
    const siguiente=f.rectificacion?'VERIFICAR_DATOS':'EN_TRANSITO';
-   if(fin)await tx.manifiestos.update({where:{id},data:{estado:siguiente}});
+   if(fin||!prev)await tx.manifiestos.update({where:{id},data:{
+    ...(!prev ? { ...DESTINO_UST, formato_ust:borrador.formato_ust as Datos } : {}),
+    ...(fin ? { estado:siguiente } : {}),
+   }});
    if(fin||nuevas.length)await tx.manifiesto_eventos.create({data:{manifiesto_id:id,estado_anterior:m.estado,estado_nuevo:fin?siguiente:m.estado,accion:fin?'RECOLECCION_CONFIRMADA':'FIRMA_RECOLECCION',actor_persona_id:u.personaId,actor_usuario:u.usuario,datos:{version:f.version,nuevas,huella}}});
   });
   this.eventos.notificar('MANIFIESTO_ACTUALIZADO',{id});

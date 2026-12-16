@@ -17,13 +17,13 @@ describe('Productos como residuos de manifiestos', () => {
     const manifiestos = {
       create: jest.fn().mockResolvedValue({ id: 1 }),
       update: jest.fn().mockResolvedValue({ id: 1 }),
-      findUnique: jest.fn().mockResolvedValue({ id: 1, estado: 'PEDIDO', nombre_residuo: 'Texto histórico' }),
+      findUnique: jest.fn().mockResolvedValue({ id: 1, estado: 'PEDIDO', razon_social_generadora: 'Kimex PET', nombre_residuo: 'Texto histórico' }),
       findFirst: jest.fn().mockResolvedValue(null),
     };
     const tx = {
       productos_materiales: productos, manifiestos,
       personas: { findUnique: jest.fn().mockResolvedValue({ estatus: 'ACTIVO', tipo_persona: 'OPERADOR' }) },
-      manifiesto_eventos: { create: jest.fn() }, $queryRaw: jest.fn(),
+      manifiesto_eventos: { create: jest.fn() }, $queryRaw: jest.fn().mockResolvedValue([{ ultimo: 0 }]),
     };
     const prisma = { $transaction: jest.fn(fn => fn(tx)) };
     const service = new ManifiestosService(prisma as never, { notificar: jest.fn() } as never, {} as never);
@@ -73,6 +73,7 @@ describe('Productos como residuos de manifiestos', () => {
     await service.crear({ es_gkn: true, producto_residuo_id: '18', nombre_residuo: 'Texto distinto' }, usuario);
     expect(productos.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id_Produc_Mater: 18 } }));
     expect(manifiestos.create.mock.calls[0][0].data.nombre_residuo).toBe(producto.nombre_Producto);
+    expect(manifiestos.create.mock.calls[0][0].data.no_Manifiesto).toBe('001GKN');
   });
 
   it('rechaza productos inexistentes y texto libre nuevo', async () => {
@@ -87,6 +88,7 @@ describe('Productos como residuos de manifiestos', () => {
     await service.asignar(1, { no_Manifiesto: 'QA', fecha_Expedicion: '2026-12-15', operador_id: 4,
       producto_residuo_id: 'actual' }, usuario);
     expect(manifiestos.update.mock.calls[0][0].data.nombre_residuo).toBe('Texto histórico');
+    expect(manifiestos.update.mock.calls[0][0].data.no_Manifiesto).toBe('001KIM');
     expect(productos.create).not.toHaveBeenCalled();
   });
 });
