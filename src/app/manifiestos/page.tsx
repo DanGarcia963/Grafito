@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type FormEvent } from 'react';
+import {CamposUST,FirmaUST,VisorUST} from './FormatoUST';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowDownToLine, CheckCircle2, ClipboardCheck, FileText, Mail, RefreshCw, Truck } from 'lucide-react';
@@ -18,6 +19,7 @@ type Order = {
 };
 type EventItem = { id: number; accion: string; estado_anterior: string | null; estado_nuevo: string; actor_usuario: string; actor?: { nombre: string } | null; creado_en: string; datos?: Record<string, unknown> | null };
 type Manifest = {
+  formato_ust?: Record<string,string>; firmas_ust?:boolean;
   id: number; no_Manifiesto: string | null; fecha_Expedicion: string | null; estado: Stage;
   orden_venta_id: number | null; es_gkn: boolean; razon_social_generadora: string | null; nombre_residuo: string | null;
   transportista: string | null; transportista_autorizacion: string | null; transportista_placas: string | null;
@@ -31,7 +33,7 @@ type Manifest = {
 };
 type Product = { id_Produc_Mater: number; nombre_Producto: string; UM: string };
 type Catalogs = { productos: Product[]; operadores: Person[]; clientes: Client[]; ordenes: Omit<Order, 'estado' | 'tipo_venta' | 'materiales_recibidos'>[] };
-type ManifestModal = { tipo: 'crear' | 'completo' | 'asignar' | 'pesaje' | 'verificar' | 'corregir' | 'resguardo'; manifest?: Manifest };
+type ManifestModal = { version?:number; tipo: 'pdf' | 'firmaUST' | 'crear' | 'completo' | 'asignar' | 'pesaje' | 'verificar' | 'corregir' | 'resguardo'; manifest?: Manifest };
 type Trace = {
   valida: boolean; ambigua: boolean; directa: boolean; por_consumo: boolean;
   recepciones: { id: number; folio: string; lotes_mp_ids: number[]; kg_entrada: string }[];
@@ -267,6 +269,8 @@ function MetadataInputs({ manifest, operators, register, products, registerProdu
         return <label key={key}>{label}<input name={key} required={complete && requiredFields.has(key)} maxLength={key === 'transportista_placas' ? 40 : 200} defaultValue={asText(manifest?.[key])} className="field" /></label>;
       })}
     </div>
+    {!manifest?.es_gkn && <CamposUST datos={manifest?.formato_ust} peso={manifest?.peso_pedido}/>}
+    {!withAssignment&&manifest?.firmas_ust&&<p className="text-sm text-amber-300">Si cambias datos firmados, se archivará el original y se solicitarán de nuevo las dos firmas sin repetir el traslado.</p>}
   </>;
 }
 
@@ -579,7 +583,8 @@ export default function ManifiestosPage() {
               </dl>
               {(m.orden_venta || m.cliente) && <p className="mt-3 rounded-lg border border-slate-800 bg-slate-900 p-2 text-[11px] text-slate-400">{m.orden_venta?.cliente.nombre ?? m.cliente?.nombre}{area === 'seguridad' && ((m.cliente?.crm_perfil_comercial?.correo ?? m.orden_venta?.cliente.crm_perfil_comercial?.correo) ? ` · ${m.cliente?.crm_perfil_comercial?.correo ?? m.orden_venta?.cliente.crm_perfil_comercial?.correo}` : ' · sin correo registrado')}{m.orden_venta && <> · Compra {m.numero_compra ?? m.orden_venta.orden_cliente} · Recepción {m.orden_venta.materiales_recibidos?.length ? 'con vínculo directo' : 'revisar trazabilidad física en SHyMA'}</>}</p>}
               {m.motivo_correccion && <p className="mt-3 whitespace-pre-line rounded-lg border border-amber-900/70 bg-amber-950/40 p-2 text-[11px] text-amber-200">Observaciones SHyMA: {m.motivo_correccion}</p>}
-              {!m.es_gkn && m.estado!=='PEDIDO' && <button onClick={()=>void download(m.id,'recoleccion','Recoleccion-'+m.id+'.pdf')} className="mt-2 w-full rounded bg-teal-900 p-2 text-xs">PDF de recolección</button>}
+              {!m.es_gkn && <button onClick={()=>setModal({tipo:'pdf',manifest:m})} className="mt-2 w-full rounded bg-teal-900 p-2 text-xs">Ver manifiesto UST · PDF</button>}
+              {m.eventos.filter(e=>e.accion==='RECTIFICACION_REQUIERE_FIRMAS'&&e.datos?.archivo).map(e=><button key={e.id} onClick={()=>setModal({tipo:'pdf',manifest:m,version:Number(e.datos?.archivo)})} className="mt-2 block text-xs text-amber-200">Ver versión anterior · {showDate(e.creado_en)}</button>)}
               {m.documento_llegada_nombre && <button onClick={() => void download(m.id, 'llegada', m.documento_llegada_nombre!)} className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-slate-700 px-2 py-1.5 text-[11px] text-slate-300 hover:bg-slate-800"><ArrowDownToLine size={13} /> Documento de llegada</button>}
               {m.documento_manifiesto_nombre && <button onClick={() => void download(m.id, 'manifiesto', m.documento_manifiesto_nombre!)} className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-slate-700 px-2 py-1.5 text-[11px] text-slate-300 hover:bg-slate-800"><FileText size={13} /> PDF de manifiesto</button>}
 
@@ -588,7 +593,7 @@ export default function ManifiestosPage() {
               {m.estado === 'PESAJE' && area === 'almacen' && <button type="button" onClick={() => setModal({ tipo: 'pesaje', manifest: m })} className="mt-3 w-full rounded-lg bg-amber-700 px-3 py-2 text-xs font-semibold hover:bg-amber-600">Registrar pesaje</button>}
               {m.estado === 'VERIFICAR_DATOS' && area === 'seguridad' && <button type="button" onClick={() => openChecklist(m)} className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-cyan-700 px-3 py-2 text-xs font-semibold hover:bg-cyan-600"><ClipboardCheck size={14} /> Abrir checklist SHyMA</button>}
               {m.estado === 'CORRECCION_DATOS' && area === 'logistica' && <button type="button" onClick={() => setModal({ tipo: 'corregir', manifest: m })} className="mt-3 w-full rounded-lg bg-amber-700 px-3 py-2 text-xs font-semibold hover:bg-amber-600">Corregir datos</button>}
-              {m.estado === 'CONTADURIA' && area === 'contaduria' && <button disabled={busy === m.id} onClick={() => void act(m.id, `/api/manifiestos/${m.id}/firmar`, {})} className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold hover:bg-emerald-600 disabled:opacity-50"><CheckCircle2 size={14} /> Firmar y enviar a Resguardo</button>}
+              {m.estado === 'CONTADURIA' && area === 'contaduria' && <button disabled={busy === m.id} onClick={() => m.firmas_ust&&!m.es_gkn?setModal({tipo:'firmaUST',manifest:m}):void act(m.id, `/api/manifiestos/${m.id}/firmar`, {})} className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold hover:bg-emerald-600 disabled:opacity-50"><CheckCircle2 size={14} /> Firmar y enviar a Resguardo</button>}
               {m.estado === 'RESGUARDO' && area === 'seguridad' && <div className="mt-3 space-y-2">
                 {m.resguardado_en
                   ? <p className="rounded-lg border border-emerald-900 bg-emerald-950/50 p-2 text-xs text-emerald-200">Resguardado {showDate(m.resguardado_en)}{m.resguardado_por ? ` · ${m.resguardado_por.nombre}` : ''}</p>
@@ -610,7 +615,7 @@ export default function ManifiestosPage() {
       })}
     </div>}
     {modal && <FloatingModal
-      title={modal.tipo === 'crear' ? 'Crear solicitud para Recolección' : modal.tipo === 'completo' ? 'Registrar manifiesto completo' : modal.tipo === 'asignar' ? 'Asignar número y completar datos' : modal.tipo === 'pesaje' ? 'Registrar pesaje de llegada' : modal.tipo === 'verificar' ? 'Checklist SHyMA' : modal.tipo === 'corregir' ? 'Corregir datos del manifiesto' : 'Guardar manifiesto en resguardo'}
+      title={modal.tipo==='pdf'?'Manifiesto UST':modal.tipo==='firmaUST'?'Firma del destinatario':modal.tipo === 'crear' ? 'Crear solicitud para Recolección' : modal.tipo === 'completo' ? 'Registrar manifiesto completo' : modal.tipo === 'asignar' ? 'Asignar número y completar datos' : modal.tipo === 'pesaje' ? 'Registrar pesaje de llegada' : modal.tipo === 'verificar' ? 'Checklist SHyMA' : modal.tipo === 'corregir' ? 'Corregir datos del manifiesto' : 'Guardar manifiesto en resguardo'}
       description={modal.manifest ? `${modal.manifest.no_Manifiesto ?? `Manifiesto #${modal.manifest.id}`} · ${modal.manifest.orden_venta?.folio ?? (modal.manifest.es_gkn ? 'GKN' : 'Sin OV')}` : modal.tipo === 'crear' ? 'La solicitud queda en Pedido/Recolección para que las áreas continúen el flujo.' : 'SHyMA registra los datos y el expediente en una sola captura.'}
       onClose={() => setModal(null)}
       closeDisabled={busy !== null}
@@ -618,6 +623,10 @@ export default function ManifiestosPage() {
       theme="dark"
     >
       {error && <p role="alert" className="mb-3 rounded-lg border border-red-900 bg-red-950/70 p-3 text-sm text-red-200">{error}</p>}
+      {(modal.tipo==='pdf'||modal.tipo==='firmaUST')&&modal.manifest&&<VisorUST id={modal.manifest.id} version={modal.version}/>}
+      {modal.tipo==='firmaUST'&&modal.manifest&&<FirmaUST busy={busy!==null} onConfirm={async body=>{
+        const m=modal.manifest!;if(await act(m.id,'/api/manifiestos/'+m.id+'/firmar',{...body,actualizado:m.actualizado_en}))setModal(null);
+      }}/>}
       {modal.tipo === 'crear' && <form onSubmit={create}><fieldset disabled={busy !== null} className="grid gap-3 sm:grid-cols-2">
         <OrderClientFields catalogs={catalogs} register={area === 'seguridad' ? registerClient : undefined} />
         <label>Razón social generadora<input name="razon_social_generadora" required maxLength={200} className="field" /></label>
@@ -647,6 +656,7 @@ export default function ManifiestosPage() {
       </form>}
       {modal.tipo === 'pesaje' && modal.manifest && <form onSubmit={submitUpload(modal.manifest.id, `/api/manifiestos/${modal.manifest.id}/pesaje`)} className="space-y-4">
         <label>Peso real de llegada (kg)<input required name="peso_llegada" type="number" min="0.0001" step="0.0001" defaultValue={modal.manifest.peso_llegada ?? ''} className="field" /></label>
+        {!modal.manifest.es_gkn&&<label>Observaciones de recepción<input className="field" name="ust_observaciones" maxLength={180} defaultValue={modal.manifest.formato_ust?.observaciones}/></label>}
         <label>Documento de llegada a almacén (PDF)<input name="documento_llegada" type="file" accept="application/pdf,.pdf" className="field" /></label>
         <button disabled={busy === modal.manifest.id} className="w-full rounded-lg bg-amber-700 px-3 py-2 text-sm font-semibold hover:bg-amber-600 disabled:opacity-50">Guardar pesaje</button>
       </form>}
@@ -662,7 +672,7 @@ export default function ManifiestosPage() {
         <button disabled={busy === modal.manifest.id} className="w-full rounded-lg bg-amber-700 px-3 py-2 text-sm font-semibold hover:bg-amber-600 disabled:opacity-50">Guardar corrección y enviar</button>
       </form>}
       {modal.tipo === 'resguardo' && modal.manifest && <form onSubmit={submitUpload(modal.manifest.id, `/api/manifiestos/${modal.manifest.id}/resguardo`)} className="space-y-4">
-        <label>{modal.manifest.documento_manifiesto_nombre ? `PDF del manifiesto ya cargado: ${modal.manifest.documento_manifiesto_nombre}` : 'PDF final del manifiesto'}<input required={!modal.manifest.documento_manifiesto_nombre} name="documento_manifiesto" type="file" accept="application/pdf,.pdf" className="field" /></label>
+        {modal.manifest.firmas_ust&&modal.manifest.documento_manifiesto_nombre?<VisorUST id={modal.manifest.id}/>: <label>{modal.manifest.documento_manifiesto_nombre ? `PDF del manifiesto ya cargado: ${modal.manifest.documento_manifiesto_nombre}` : 'PDF final del manifiesto'}<input required={!modal.manifest.documento_manifiesto_nombre} name="documento_manifiesto" type="file" accept="application/pdf,.pdf" className="field" /></label>}
         <button disabled={busy === modal.manifest.id} className="w-full rounded-lg bg-cyan-700 px-3 py-2 text-sm font-semibold hover:bg-cyan-600 disabled:opacity-50">{modal.manifest.documento_manifiesto_nombre ? 'Confirmar resguardo' : 'Guardar en resguardo'}</button>
       </form>}
     </FloatingModal>}

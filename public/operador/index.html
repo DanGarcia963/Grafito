@@ -9,10 +9,10 @@ button,summary,.file{cursor:pointer;font:600 14px system-ui;color:#075d60;backgr
 <header><div><strong>UST &nbsp; / &nbsp; OPERADOR</strong><button id="salir">Salir</button></div></header>
 <main><div class="row"><h1>Mis recolecciones</h1><button id="sync">Sincronizar</button></div>
 <p id="status" role="status">Abriendo viajes…</p><div class="row tools"><span id="nombre"></span><button id="perfil">Mi firma</button></div>
-<div id="lista"></div><small>Antes de salir, sincroniza con internet. Conserva este navegador y la sesión hasta que desaparezcan los pendientes. El PDF de recolección es de control interno.</small></main>
+<div id="lista"></div><small>Antes de salir, sincroniza con internet. Conserva este navegador y la sesión hasta que desaparezcan los pendientes. El documento queda pendiente de firma y sello del destinatario.</small></main>
 <dialog id="panel"><h2 id="titulo"></h2><div id="documento"></div>
 <div id="persona"><label>Nombre del responsable<input id="responsable" maxlength="150" autocomplete="off"></label><label>Cargo<input id="cargo" maxlength="100" autocomplete="off"></label></div>
 <p id="declaracion"></p><div class="row"><button id="usar">Usar mi firma</button><label class="file">Importar PNG<input hidden type="file" id="png" accept="image/png"></label><button id="limpiar">Limpiar</button></div>
 <canvas width="480" height="144" id="pad" aria-label="Dibuja tu firma"></canvas><br><label><input type="checkbox" id="acepto"> <span id="consentimiento"></span></label>
 <p id="msg" role="alert"></p><button class="go" id="guardar">Confirmar firma</button><div class="row"><button id="cerrar">Cancelar</button><button id="borrar">Eliminar mi firma guardada</button></div></dialog>
-<script src="./viajes.js"></script></body></html>
+<script src="./plantilla.js"></script><script src="./viajes.js"></script></body></html>
