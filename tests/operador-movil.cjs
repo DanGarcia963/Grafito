@@ -6,7 +6,7 @@ if(r.url.startsWith('/api/')){
  if(b&&r.url.endsWith('perfil'))firma=JSON.parse(b).imagen
  if(b&&r.url.endsWith('guardar')){const o=JSON.parse(b);received.push(o);Object.assign(v,o);if(o.confirmar)v.estado='EN_TRANSITO'}
  s.end(JSON.stringify({nombre:'Prueba',viajes:[v],firma}))});return}
- s.setHeader('Content-Type',r.url.endsWith('.js')?'application/javascript':'text/html');s.end(r.url==='/'?'ok':fs.readFileSync('frontend/public'+r.url))
+ s.setHeader('Content-Type',r.url.endsWith('.js')?'application/javascript':r.url.endsWith('.pdf')?'application/pdf':'text/html');s.end(r.url==='/'?'ok':fs.readFileSync('frontend/public'+r.url))
 })
 server.listen(3987,"127.0.0.1",async()=>{
 const b=await chromium.launch({headless:true})
@@ -31,7 +31,7 @@ await p.fill('#responsable','Cliente');await p.fill('#cargo','Supervisor')
 const png=await p.evaluate(()=>{const t=document.createElement('canvas'),x=t.getContext('2d');x.fillRect(20,65,100,6);return t.toDataURL().split(',')[1]})
 await p.setInputFiles('#png',{name:'prueba.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});await p.waitForTimeout(200);await accept()
 p.on('dialog',d=>d.accept());await p.click('#lista .go');await p.waitForTimeout(200);await p.reload()
-await p.getByText('Salida pendiente de sincronización').waitFor()
+await p.getByText('Confirmación pendiente de sincronización').waitFor()
 await c.setOffline(false);await p.getByText(/EN TRÁNSITO/).waitFor()
 assert.equal(received.length,1);assert.equal(received[0].operador.metodo,'PERFIL');assert.equal(received[0].generador.metodo,'PNG')
 console.log('PASS',await p.locator('#status').innerText())

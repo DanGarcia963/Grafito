@@ -29,6 +29,12 @@ async function call(path='',body,blob=false){
 function el(parent,tag,t='',cls=''){const n=document.createElement(tag);n.textContent=t;n.className=cls;parent.append(n);return n}
 function button(p,t,fn,cls=''){const b=el(p,'button',t,cls);b.onclick=async()=>{try{await fn()}catch(e){status(e.message)}};return b}
 function details(p,v){
+ button(p,'Abrir formato UST · PDF',async()=>{
+  const blob=await window.vistaUST(v,state.queue[v.id]||{});
+  const url=URL.createObjectURL(blob),a=document.createElement('a');
+  a.target='_blank';a.rel='noopener';a.href=url;a.click();setTimeout(()=>URL.revokeObjectURL(url),120000);
+ });
+
  const dl=el(p,'dl');
  for(const [k,val] of Object.entries(v.datos)){el(dl,'dt',k);el(dl,'dd',val||'Pendiente')}
 }
@@ -108,7 +114,7 @@ function render(){
  if(!state.viajes.length)el(list,'section','Sin viajes asignados en este dispositivo.');
  for(const v of state.viajes){
   const p=el(list,'section'),q=state.queue[v.id]||{},done=v.estado==='EN_TRANSITO';
-  el(p,'small',(done?'EN TRÁNSITO':'RECOLECCIÓN')+'   /   '+(v.datos.Folio||'#'+v.id));
+  el(p,'small',(done?'EN TRÁNSITO':v.rectificacion?'RECTIFICACIÓN · SIN NUEVO VIAJE':'RECOLECCIÓN')+'   /   '+(v.datos.Folio||'#'+v.id));
   el(p,'h2',v.datos.Generador||'Generador pendiente');el(p,'p',v.datos.Residuo+' · '+(v.datos['Peso previsto (kg)']||'—')+' kg');
   const d=el(p,'details');el(d,'summary','Ver manifiesto');details(d,v);
   const mismatch=v.conflicto||q.version&&q.version!==v.version;
@@ -123,12 +129,12 @@ function render(){
    }else if(!done)button(row,'Firmar',()=>open(v,r));
   }
   if(!done){
-   const b=button(p,q.confirmar?'Salida pendiente de sincronización':'Confirmar recolección',async()=>{
-    if(busy||!confirm('¿Confirmar la entrega y el inicio del traslado?'))return;
+   const b=button(p,q.confirmar?'Confirmación pendiente de sincronización':v.rectificacion?'Confirmar rectificación':'Confirmar recolección',async()=>{
+    if(busy||!confirm(v.rectificacion?'¿Confirmar nuevas firmas y devolver a SHyMA?':'¿Confirmar la entrega y el inicio del traslado?'))return;
     busy=true;try{await enqueue(v,{confirmar:true})}finally{busy=false}await sync();
    },'go');b.disabled=q.confirmar||!roles.every(r=>q[r]||v[r]);
   }
-  if(!state.queue[v.id])button(d,'Descargar PDF del servidor',async()=>{
+  if(!state.queue[v.id]&&navigator.onLine)button(d,'Descargar PDF del servidor',async()=>{
    const blob=await call('/'+v.id+'/pdf',null,true),a=document.createElement('a');
    a.href=URL.createObjectURL(blob);a.download='Recoleccion-'+v.id+'.pdf';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
   });

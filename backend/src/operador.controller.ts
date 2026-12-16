@@ -5,13 +5,13 @@ import { AuthGuard, Areas } from './auth/auth.guard';
 import type { Usuario } from './auth/auth.service';
 import { PrismaService } from './prisma.service';
 import { EventsGateway } from './events.gateway';
-import { pdfRecoleccion, type Firma, type Datos } from './recoleccion.pdf';
+import { camposUST, pdfRecoleccion, type Firma, type Datos } from './recoleccion.pdf';
 
 type R = {usuario:Usuario};
 type Viaje = manifiestos & {operador:{nombre:string}|null};
 type Registro = {manifiesto_id:number;operador_id:number;version:string;datos:Datos;operador:Firma|null;generador:Firma|null;confirmado:Date|null};
 const sha=(v:string|Buffer)=>createHash('sha256').update(v).digest('hex');
-function ficha(m:Viaje){
+export function ficha(m:Viaje){
  const datos:Datos={
   'Folio':m.no_Manifiesto||'', 'Expedición':m.fecha_Expedicion?.toISOString().slice(0,10)||'',
   'Generador':m.razon_social_generadora||'', 'Residuo':m.nombre_residuo||'',
@@ -21,9 +21,15 @@ function ficha(m:Viaje){
   'Destino':m.destino_razon_social||'', 'SEMARNAT destino':m.destino_autorizacion||'',
   'Línea de producción':m.linea_Produccion||'', 'Número de compra':m.numero_compra||''
  };
- return {id:m.id,estado:m.estado,datos,version:sha(JSON.stringify([m.id,m.operador_id,datos]))};
+ const extra=(m.formato_ust||{}) as Datos;
+ for(const [k,label] of Object.entries(camposUST))datos[label]=extra[k]||'';
+ const version=sha(JSON.stringify([m.id,m.operador_id,datos,extra.revision||'']));
+ datos['Peso recibido (kg)']=m.peso_llegada?.toString()||'';
+ datos['Fecha de recepción']=m.fecha_recepcion_almacen?.toLocaleDateString('es-MX',{timeZone:'America/Mexico_City'})||'';
+ datos.Observaciones=extra.observaciones||'';
+ return {id:m.id,estado:m.estado,datos,version,rectificacion:!!extra.revision};
 }
-function trazo(v:unknown){
+export function trazo(v:unknown){
  if(typeof v!=='string'||v.length!==11520||!/^[A-Za-z0-9+/]+$/.test(v))throw new BadRequestException('Trazo incorrecto.');
  const bytes=Buffer.from(v,'base64');
  if(bytes.filter(x=>x!==0).length<12||bytes.filter(x=>x===255).length>7000)throw new BadRequestException('Revisa el trazo de la firma.');
@@ -73,7 +79,17 @@ export class OperadorController {
   const [r]=await this.db.$queryRaw<(Registro&{pdf:Uint8Array|null})[]>`select * from manifiesto_recolecciones where manifiesto_id=${id}`;
   if(u.area==='operador' && r && r.operador_id!==u.personaId)throw new ForbiddenException();
   const f=ficha(m);
-  return new StreamableFile(r?.pdf?Buffer.from(r.pdf):pdfRecoleccion(r?.datos||f.datos,r?.version||f.version,r?.operador||undefined,r?.generador||undefined),{type:'application/pdf',disposition:'inline; filename="recoleccion-'+id+'.pdf"'});
+  if(m.es_gkn)throw new NotFoundException('Este viaje usa el formato externo.');
+  const copia=m.estado==='RESGUARDO'&&m.documento_manifiesto_contenido?Buffer.from(m.documento_manifiesto_contenido):
+   r?.pdf&&m.estado==='EN_TRANSITO'?Buffer.from(r.pdf):
+   pdfRecoleccion(f.datos,f.version,r?.operador||undefined,r?.generador||undefined);
+  return new StreamableFile(copia,{type:'application/pdf',disposition:'inline; filename="recoleccion-'+id+'.pdf"'});
+ }
+ @Get(':id/version/:versionId') @Areas('seguridad','logistica','contaduria','almacen') @Header('Cache-Control','no-store')
+ async anterior(@Param('id',ParseIntPipe) id:number,@Param('versionId',ParseIntPipe) vid:number){
+  const [r]=await this.db.$queryRaw<{pdf:Uint8Array}[]>`select pdf from manifiesto_versiones_ust where id=${vid} and manifiesto_id=${id}`;
+  if(!r)throw new NotFoundException();
+  return new StreamableFile(Buffer.from(r.pdf),{type:'application/pdf'});
  }
  @Post(':id/guardar')
  async guardar(@Req() req:R,@Param('id',ParseIntPipe) id:number,@Body() b:any){
@@ -109,8 +125,9 @@ export class OperadorController {
    await tx.$executeRaw`insert into manifiesto_recolecciones(manifiesto_id,operador_id,version,datos,operador,generador,confirmado,pdf,huella)
     values(${id},${u.personaId},${f.version},${JSON.stringify(f.datos)}::jsonb,${operador?JSON.stringify(operador):null}::jsonb,${generador?JSON.stringify(generador):null}::jsonb,${fin?new Date():null},${pdf},${huella})
     on conflict(manifiesto_id) do update set operador=excluded.operador,generador=excluded.generador,confirmado=excluded.confirmado,pdf=excluded.pdf,huella=excluded.huella`;
-   if(fin)await tx.manifiestos.update({where:{id},data:{estado:'EN_TRANSITO'}});
-   if(fin||nuevas.length)await tx.manifiesto_eventos.create({data:{manifiesto_id:id,estado_anterior:m.estado,estado_nuevo:fin?'EN_TRANSITO':m.estado,accion:fin?'RECOLECCION_CONFIRMADA':'FIRMA_RECOLECCION',actor_persona_id:u.personaId,actor_usuario:u.usuario,datos:{version:f.version,nuevas,huella}}});
+   const siguiente=f.rectificacion?'VERIFICAR_DATOS':'EN_TRANSITO';
+   if(fin)await tx.manifiestos.update({where:{id},data:{estado:siguiente}});
+   if(fin||nuevas.length)await tx.manifiesto_eventos.create({data:{manifiesto_id:id,estado_anterior:m.estado,estado_nuevo:fin?siguiente:m.estado,accion:fin?'RECOLECCION_CONFIRMADA':'FIRMA_RECOLECCION',actor_persona_id:u.personaId,actor_usuario:u.usuario,datos:{version:f.version,nuevas,huella}}});
   });
   this.eventos.notificar('MANIFIESTO_ACTUALIZADO',{id});
   return {ok:true};

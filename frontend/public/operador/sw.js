@@ -1,4 +1,4 @@
-const cache='ust-rutas-1', files=['./index.html','./viajes.js'];
+const cache='ust-rutas-2', files=['./index.html','./viajes.js','./plantilla.js','./ust.pdf'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(cache).then(c=>c.addAll(files)).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch',e=>{
