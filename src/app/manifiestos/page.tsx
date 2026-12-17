@@ -2,9 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { CamposUST, DestinatarioUST, FirmaUST, VisorUST, type DatosFijosUST } from './FormatoUST';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ArrowDownToLine, CheckCircle2, ClipboardCheck, FileText, Mail, RefreshCw, Truck } from 'lucide-react';
+import { ArrowDownToLine, CheckCircle2, ClipboardCheck, FileText, FlaskConical, Mail, RefreshCw, Truck } from 'lucide-react';
 import { useSocket } from '@/context/SocketContext';
 import { API_URL, apiFetch, pedir, sesionActual } from '@/utils/api';
 import FloatingModal from '@/components/FloatingModal';
@@ -63,6 +64,19 @@ const completeDestinations = [
   { id: 'CONTADURIA', label: 'Contaduría para firma', hint: 'Pasa a firma sin pasar por el checklist de SHyMA.', action: 'Registrar y enviar a Contaduría' },
   { id: 'RESGUARDO', label: 'Resguardo directo', hint: 'Omite el checklist y la firma en el sistema. SHyMA deberá confirmar el PDF final.', action: 'Registrar y enviar a Resguardo' },
 ] as const;
+
+const SimuladorManifiesto = dynamic(() => import('./SimuladorManifiesto'), { ssr: false });
+
+function BotonSimulacion() {
+  const [abierta, setAbierta] = useState(false);
+  return <>
+    <button type="button" aria-haspopup="dialog" onClick={() => setAbierta(true)}
+      className="flex items-center gap-2 rounded-lg border border-teal-700 bg-teal-950/60 px-4 py-3 text-sm font-semibold text-teal-200 hover:bg-teal-900/60">
+      <FlaskConical size={17} aria-hidden /> Simular manifiesto
+    </button>
+    {abierta && <SimuladorManifiesto etapas={stages} onClose={() => setAbierta(false)} />}
+  </>;
+}
 
 function CompleteDestination({ busy }: { busy: boolean }) {
   const [selected, setSelected] = useState<(typeof completeDestinations)[number]>(completeDestinations[0]);
@@ -616,6 +630,7 @@ export default function ManifiestosPage() {
     {area === 'seguridad' && <div className="mb-5 flex flex-wrap gap-3">
       <button type="button" onClick={() => setModal({ tipo: 'crear' })} className="rounded-lg border border-cyan-800 bg-cyan-950/60 px-4 py-3 text-left text-sm font-semibold text-cyan-200 hover:bg-cyan-900/60">+ Crear solicitud para Recolección</button>
       <button type="button" onClick={() => setModal({ tipo: 'completo' })} className="rounded-lg border border-violet-800 bg-violet-950/60 px-4 py-3 text-left text-sm font-semibold text-violet-200 hover:bg-violet-900/60">+ Registrar manifiesto completo</button>
+      <BotonSimulacion />
     </div>}
 
     <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
