@@ -19,6 +19,8 @@ import { FileFieldsInterceptor, FileInterceptor } from '@nestjs/platform-express
 import type { Response } from 'express';
 import { AuthGuard, Areas } from './auth/auth.guard';
 import { ManifiestosService } from './manifiestos.service';
+import { DESTINO_UST, FORMATO_FIJO_UST } from './manifiestos.emision';
+import simulacion from './manifiestos.simulacion.json';
 
 const pdf = (field: string) => FileInterceptor(field, {
   limits: { fileSize: 10 * 1024 * 1024, files: 1 },
@@ -53,6 +55,21 @@ export class ManifiestosController {
   @Header('Cache-Control', 'private, no-store')
   listar(@Req() request: any) {
     return this.service.listar(request.usuario);
+  }
+
+  // Ejemplos estáticos. Nunca se consulta un expediente ni se reserva un folio.
+  @Get('simulacion')
+  @Areas('seguridad')
+  @Header('Cache-Control', 'private, no-store')
+  simulacion() {
+    return {
+      success: true,
+      data: {
+        ...simulacion,
+        destino: DESTINO_UST.destino_razon_social,
+        instrucciones: FORMATO_FIJO_UST.instrucciones,
+      },
+    };
   }
 
   @Get('catalogos')
