@@ -3,31 +3,33 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Archive, Check, Circle, CircleCheck, ClipboardCheck, ClipboardList, FileText, FlaskConical,
-  Link2, LoaderCircle, Maximize2, Minimize2, Download, PackageCheck, Pause, PenLine, Play, RotateCcw, Scale, SkipBack, SkipForward,
+  Link2, LoaderCircle, PackageCheck, Pause, PenLine, Play, RotateCcw, Scale, SkipBack, SkipForward,
   Truck, X,
 } from 'lucide-react';
 import { API_URL, apiFetch } from '@/utils/api';
+import VistaPreviaManifiesto from './VistaPreviaManifiesto';
 
 type Etapas = readonly { id: string; label: string }[];
-type Caso = {
+export type Caso = {
   id: string; nombre: string; cliente: string; residuo: string; folio: string;
   orden: string | null; operador: string | null; placas: string | null; placasCorregidas?: string;
   previsto: number; recibido: number; pasos: string[];
 };
-type Avance = Partial<Record<
+export type Avance = Partial<Record<
   'emitido' | 'vinculada' | 'firmasTraslado' | 'enPlanta' | 'pesado' | 'corregido' | 'validado' | 'firmado' | 'resguardado',
   boolean
 >>;
 type Evento = {
   hora: string; estado: string; titulo: string; area: string; detalle: string; cambios?: Avance;
 };
-type Marca = 'generador'|'operador'|'destinatario'|'sello';
+export type Marca = 'generador'|'operador'|'destinatario'|'sello';
 type Vista = { campos: Record<string,string>; marcas: Marca[] };
-type Simulacion = {
+export type Simulacion = {
   plantilla?: { fondo: string; campos: Record<string,number[]> };
   documentos?: Record<string,Vista[]>;
   trazos?: Record<Marca,number[][]>;
   casos: Caso[]; eventos: Record<string, Evento>; destino: string; instrucciones: string;
+  ejemplo: { fecha: string };
 };
 
 const iconos: Record<string, typeof Truck> = {
@@ -85,94 +87,6 @@ function Expediente({ caso, datos, avance }: { caso: Caso; datos: Simulacion; av
         {v.nombre}<span className="sr-only">{v.listo ? ' completado' : ' pendiente'}</span>
       </li>)}
     </ul>
-  </section>;
-}
-
-function DocumentoPrueba({ caso, datos, indice, ampliado, onAmpliar, onPausa }: {
-  caso:Caso; datos:Simulacion; indice:number; ampliado:boolean; onAmpliar:()=>void; onPausa:()=>void;
-}) {
-  const [descargando,setDescargando]=useState(false);
-  const [error,setError]=useState('');
-  const peticion=useRef<AbortController|null>(null);
-  useEffect(()=>()=>peticion.current?.abort(),[]);
-  const vista=datos.documentos?.[caso.id]?.[indice];
-  const previa=datos.documentos?.[caso.id]?.[indice-1];
-  const plantilla=datos.plantilla;
-  const trazos=datos.trazos;
-  if(caso.id==='gkn'){
-    const eventos=caso.pasos.slice(0,indice+1).map(id=>datos.eventos[id]);
-    const avance=eventos.reduce<Avance>((prev,p)=>({...prev,...p.cambios}),{});
-    return <section className="rounded-xl border border-slate-700 bg-slate-950/40 p-4 text-sm">
-    <h4 className="flex items-center gap-2 font-semibold"><FileText size={18}/> Formato externo de GKN</h4>
-    <p className="mt-2 text-slate-400">GKN aporta su propio documento. El SIU no lo rellena ni genera las firmas de traslado. En el último paso se simula la carga y confirmación del PDF externo.</p>
-    <p className="mt-3 rounded-lg border border-slate-700 p-2 font-medium text-teal-200">{avance.resguardado?'PDF externo resguardado (simulado)':avance.firmado?'Firma registrada · PDF externo pendiente de resguardo':'PDF externo pendiente'}</p>
-  </section>;
-  }
-  if(!vista||!plantilla?.fondo||!trazos)return <p role="status" className="rounded-lg border border-amber-800 bg-amber-950/50 p-3 text-xs text-amber-200">La vista PDF de esta etapa no está disponible. Cierra la simulación y vuelve a abrirla después de actualizar el sistema.</p>;
-
-  async function descargar(){
-    onPausa();setError('');setDescargando(true);
-    peticion.current?.abort();
-    const controller=new AbortController();peticion.current=controller;
-    try{
-      const r=await apiFetch(API_URL+'/api/manifiestos/simulacion/'+encodeURIComponent(caso.id)+'/'+indice+'/pdf',{method:'GET',cache:'no-store',signal:controller.signal});
-      if(!r.ok||!r.headers.get('content-type')?.includes('application/pdf'))throw new Error('No se pudo generar el PDF de este paso.');
-      const blob=await r.blob();if(controller.signal.aborted)return;
-      const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='SIMULACION-'+caso.id+'-paso-'+(indice+1)+'.pdf';a.click();
-      setTimeout(()=>URL.revokeObjectURL(url),30000);
-    }catch(e){if(!controller.signal.aborted)setError(e instanceof Error?e.message:'No se pudo descargar el PDF.');}
-    finally{if(!controller.signal.aborted)setDescargando(false);}
-  }
-  // Coordenadas PDF de 612 × 792 puntos. Se escala la hoja completa, incluidos los campos y firmas.
-  const coordenadas=plantilla.campos;
-  const cambio=(k:string)=>indice>0&&(vista.campos[k]||'')!==(previa?.campos[k]||'');
-  const marcaCampo:Record<Marca,string>={generador:'firma_generador',operador:'firma_transportista',destinatario:'firma_destinatario',sello:'firma_destinatario'};
-  const cabecera=vista.marcas.includes('destinatario')?'Documento firmado por el destinatario':vista.marcas.includes('operador')&&vista.marcas.includes('generador')?'Recolección · Firmas registradas':'Borrador · Firmas pendientes';
-  return <section className="flex min-w-0 flex-col rounded-xl border border-slate-700 bg-slate-950/60 p-3 sm:p-4" aria-label="Vista del documento de prueba">
-    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-      <div><h4 className="flex items-center gap-2 text-sm font-semibold"><FileText size={18} className="text-teal-300"/> Manifiesto UST</h4>
-      <p className="mt-0.5 text-xs text-slate-400">{cabecera}</p></div>
-      <div className="flex flex-wrap gap-1.5">
-        <button type="button" onClick={onAmpliar} className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 px-2.5 py-2 text-xs font-semibold hover:bg-slate-800">
-          {ampliado?<Minimize2 size={15}/>:<Maximize2 size={15}/>} {ampliado?'Reducir':'Ampliar'}</button>
-        <button type="button" onClick={()=>void descargar()} disabled={descargando} className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 px-2.5 py-2 text-xs font-semibold hover:bg-slate-800 disabled:opacity-40">
-          {descargando?<LoaderCircle size={15} className="animate-spin"/>:<Download size={15}/>} PDF de este paso</button>
-      </div>
-    </div>
-    {error&&<p role="alert" className="mb-2 text-xs text-amber-200">{error}</p>}
-    <div className="min-w-0 overflow-auto rounded-lg bg-slate-800/50 p-2 sm:p-3">
-      <div className={"mx-auto bg-white shadow-lg "+(ampliado?'min-w-[610px] max-w-[850px]':'max-w-[610px]')}>
-        <svg viewBox="0 0 612 792" role="img" aria-label={'Vista PDF de '+caso.folio+' en el paso '+(indice+1)} className="block h-auto w-full" xmlns="http://www.w3.org/2000/svg">
-          <image href={'data:image/webp;base64,'+plantilla.fondo} width={612} height={792}/>
-          <text x="580" y="15" fontFamily="Arial,sans-serif" textAnchor="end" fontSize="9" fontWeight="bold" fill="#b91c1c">SIMULACIÓN · SIN VALIDEZ</text>
-          {Object.entries(previa?.campos||{}).filter(([k,v])=>v&&!vista.campos[k]&&coordenadas[k]).map(([k])=>{
-            const [x,y,r,b]=coordenadas[k];
-            return <rect key={"retirado-"+k} x={x} y={y} width={r-x} height={b-y} fill="#fef3c7" stroke="#d97706" strokeDasharray="3 2" strokeWidth=".5" rx="1"/>;
-          })}
-          {Object.entries(vista.campos).map(([k,v])=>{
-            const rect=coordenadas[k];if(!v||!rect)return null;
-            const [x,y,r,b]=rect,w=r-x,h=b-y;
-            const t=v.replace(/[\r\n\t]/g,' ').replace(/[^\x20-\xff]/g,'?');
-            const ancho=Array.from(t).reduce((n,c)=>n+('ilI. ,:;!'.includes(c)?0.29:'MW@%'.includes(c)?1:'ABCDEFGHIJKLMNOPQRSTUVWXYZÁÉÍÓÚÑ'.includes(c)?0.76:0.58),0);
-            const size=Math.min(8.4,(w-3)/Math.max(1,ancho));
-            return <g key={k}>{cambio(k)&&<rect x={x} y={y} width={w} height={h} fill="#ccfbf1" opacity=".9" stroke="#0d9488" strokeWidth=".5" rx="1"/>}
-              <svg x={x} y={y} width={w} height={h} overflow="hidden"><text x="1.5" y={h/2+size*.32} fontFamily="Arial, Helvetica, sans-serif" fontSize={size} fill="#092033">{t}</text></svg></g>;
-          })}
-          {vista.marcas.map(m=>{
-            const [l,t,r,b]=coordenadas[marcaCampo[m]],partida=m==='destinatario'||m==='sello',w=(r-l)/(partida?2:1),h=Math.min(w*.3,b-t-2),x=l+(w-h/.3)/2+(m==='sello'?w:0);
-            return <g key={m}>{indice>0&&!previa?.marcas.includes(m)&&<rect x={x} y={b-h-1} width={h/.3} height={h} fill="#ccfbf1" stroke="#0d9488" strokeWidth=".5" rx="1"/>}
-              <svg x={x} y={b-h-1} width={h/.3} height={h} viewBox="0 0 480 144">
-                {trazos[m].map((p,i)=><polyline key={i} points={p.reduce<string>((txt,n,j)=>txt+n+(j%2?' ':','),'')} fill="none" stroke="#172554" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/>)}
-              </svg></g>;
-          })}
-          {previa?.marcas.filter(m=>!vista.marcas.includes(m)).map(m=>{
-            const [x,y,r,b]=coordenadas[marcaCampo[m]];
-            return <rect key={m} x={x} y={y} width={r-x} height={b-y} fill="#fef3c7" fillOpacity=".65" stroke="#d97706" strokeDasharray="3 2" strokeWidth=".8"/>;
-          })}
-        </svg>
-      </div>
-    </div>
-    <p className="mt-2 text-[11px] text-slate-400">Los cambios de este paso se resaltan en verde. Un recuadro ámbar indica información o firmas retiradas. Las marcas de color solo aparecen en esta vista.</p>
   </section>;
 }
 
@@ -270,7 +184,7 @@ function Reproductor({ caso, datos, etapas }: { caso: Caso; datos: Simulacion; e
           <p className="mt-2 text-[13px] leading-5 text-slate-300">{evento.detalle}</p>
           <div ref={barra} aria-hidden className="absolute inset-x-0 bottom-0 h-0.5 origin-left bg-teal-400 motion-reduce:opacity-0" />
         </section>
-        <DocumentoPrueba caso={caso} datos={datos} indice={indice} ampliado={ampliado} onPausa={()=>setPausa(true)}
+        <VistaPreviaManifiesto caso={caso} datos={datos} indice={indice} ampliado={ampliado} onPausa={()=>setPausa(true)}
           onAmpliar={()=>{setPausa(true);setAmpliado(v=>!v);}}/>
         <details className="rounded-xl border border-slate-700 bg-slate-950/50 p-2.5" open={caso.id==='gkn'?true:undefined}>
           <summary className="cursor-pointer px-1 py-1 text-xs font-semibold text-slate-300">Datos y controles del expediente</summary>
