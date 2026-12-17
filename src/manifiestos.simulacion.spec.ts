@@ -1,5 +1,8 @@
 import { ForbiddenException, type ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import { createHash } from 'node:crypto';
+import { baseUST } from './plantilla-ust';
+import { coordenadasUST } from './recoleccion.pdf';
 import { AuthGuard } from './auth/auth.guard';
 import { ManifiestosController } from './manifiestos.controller';
 import { DESTINO_UST, siglasGeneradora } from './manifiestos.emision';
@@ -8,7 +11,21 @@ import { ETAPAS_MANIFIESTO, pesoEnRango } from './manifiestos.logic';
 describe('Simulación de manifiestos', () => {
   // Sin servicio, Prisma, correo ni sockets. La respuesta sale del JSON empaquetado.
   const controller = new ManifiestosController(undefined as never);
-  const { casos, eventos, destino } = controller.simulacion().data;
+  const { casos, eventos, destino, plantilla } = controller.simulacion().data;
+
+  it('usa la hoja UST en blanco y las coordenadas del PDF de producción', () => {
+    // Al sustituir baseUST, renderizar la hoja sin campos a 216 ppp (1836 × 2376)
+    // y actualizar el WebP en plantilla-ust-vista.ts y la huella de la plantilla original.
+    expect(createHash('sha256').update(Buffer.from(baseUST, 'base64')).digest('hex'))
+      .toBe('020293c8f59d5608f255a0dfcc21862f4d31f9c0837fe0ee72dc368bf5bb746e');
+    const fondo = Buffer.from(plantilla.fondo, 'base64');
+    expect(fondo.toString('ascii', 8, 12)).toBe('WEBP');
+    expect(plantilla.campos).toBe(coordenadasUST);
+    expect(plantilla.autorizacion).toBe(DESTINO_UST.destino_autorizacion);
+    expect(plantilla.direccion).toBeTruthy();
+    for (const [x, y, derecha, abajo] of Object.values(plantilla.campos))
+      expect(x >= 0 && x < derecha && derecha <= 612 && y >= 0 && y < abajo && abajo <= 792).toBe(true);
+  });
 
   it('permite la lectura exclusivamente a SHyMA', () => {
     const context = {

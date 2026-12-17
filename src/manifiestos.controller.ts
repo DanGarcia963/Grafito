@@ -20,6 +20,8 @@ import type { Response } from 'express';
 import { AuthGuard, Areas } from './auth/auth.guard';
 import { ManifiestosService } from './manifiestos.service';
 import { DESTINO_UST, FORMATO_FIJO_UST } from './manifiestos.emision';
+import { coordenadasUST } from './recoleccion.pdf';
+import { vistaUST } from './plantilla-ust-vista';
 import simulacion from './manifiestos.simulacion.json';
 
 const pdf = (field: string) => FileInterceptor(field, {
@@ -68,6 +70,12 @@ export class ManifiestosController {
         ...simulacion,
         destino: DESTINO_UST.destino_razon_social,
         instrucciones: FORMATO_FIJO_UST.instrucciones,
+        plantilla: {
+          fondo: vistaUST,
+          campos: coordenadasUST,
+          direccion: FORMATO_FIJO_UST.direccion_destinatario,
+          autorizacion: DESTINO_UST.destino_autorizacion,
+        },
       },
     };
   }
