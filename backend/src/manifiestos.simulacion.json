@@ -1,0 +1,110 @@
+{
+  "casos": [
+    {
+      "id": "sin-ov", "nombre": "Sin OV inicial",
+      "cliente": "Kimex · Planta de prueba", "residuo": "Aceite de temple usado",
+      "folio": "001KIM", "orden": "OV-DEMO-014", "operador": "Operador 01", "placas": "DEMO-01",
+      "previsto": 3400, "recibido": 3480,
+      "pasos": ["solicitud", "asignar", "traslado", "conciliar", "llegada", "pesado", "validado", "firma", "archivo"]
+    },
+    {
+      "id": "con-ov", "nombre": "Con OV inicial",
+      "cliente": "Barras del Centro · Prueba", "residuo": "Aceite hidráulico usado",
+      "folio": "001BAR", "orden": "OV-DEMO-015", "operador": "Operador 02", "placas": "DEMO-02",
+      "previsto": 4200, "recibido": 4170,
+      "pasos": ["venta", "asignar", "traslado", "llegada", "pesado", "validado", "firma", "archivo"]
+    },
+    {
+      "id": "correccion", "nombre": "Con corrección",
+      "cliente": "Kimex · Planta de prueba", "residuo": "Aceite de temple usado",
+      "folio": "002KIM", "orden": "OV-DEMO-016", "operador": "Operador 03", "placas": "DEMO-42", "placasCorregidas": "DEMO-24",
+      "previsto": 3600, "recibido": 3560,
+      "pasos": ["venta", "asignar", "traslado", "llegada", "pesado", "observacion", "rectificacion", "revalidar", "validado", "firma", "archivo"]
+    },
+    {
+      "id": "gkn", "nombre": "GKN externo",
+      "cliente": "GKN · Planta de prueba", "residuo": "Lubricante con grafito",
+      "folio": "001GKN", "orden": null, "operador": null, "placas": null,
+      "previsto": 10800, "recibido": 10750,
+      "pasos": ["externo", "llegadaExterna", "pesado", "validado", "firmaExterna", "archivo"]
+    }
+  ],
+  "eventos": {
+    "solicitud": {
+      "hora": "08:00", "estado": "PEDIDO", "titulo": "Solicitud sin OV", "area": "SHyMA",
+      "detalle": "SHyMA registra el cliente y el residuo sin asignar una orden de venta. El pedido queda listo para que Logística asigne al operador."
+    },
+    "venta": {
+      "hora": "08:00", "estado": "PEDIDO", "titulo": "OV confirmada", "area": "Ventas",
+      "detalle": "Ventas confirma la orden. El sistema crea un pedido con el cliente y la OV ya vinculados. El folio se asignará al enviar a Recolección.",
+      "cambios": { "vinculada": true }
+    },
+    "asignar": {
+      "hora": "08:20", "estado": "RECOLECCION", "titulo": "Asignación de operador", "area": "Logística",
+      "detalle": "Logística asigna al operador y envía el pedido a Recolección. El folio combina el consecutivo de la empresa con las tres primeras letras de su razón social.",
+      "cambios": { "emitido": true }
+    },
+    "traslado": {
+      "hora": "09:10", "estado": "EN_TRANSITO", "titulo": "Salida del transporte", "area": "Operador",
+      "detalle": "El generador y el operador firman por separado. El operador confirma la recolección y el transporte sale hacia US Technologies.",
+      "cambios": { "firmasTraslado": true }
+    },
+    "conciliar": {
+      "hora": "09:35", "estado": "EN_TRANSITO", "titulo": "Conciliación de OV", "area": "SHyMA",
+      "detalle": "Ventas confirma la orden del mismo cliente. SHyMA la vincula al viaje en curso. El pedido automático se integra sin cambiar el folio ni las dos firmas.",
+      "cambios": { "vinculada": true }
+    },
+    "externo": {
+      "hora": "08:00", "estado": "RECOLECCION", "titulo": "Recolección externa", "area": "SHyMA",
+      "detalle": "SHyMA registra una entrada externa de GKN. El folio se asigna al crear la solicitud y este caso continúa sin OV.",
+      "cambios": { "emitido": true }
+    },
+    "llegadaExterna": {
+      "hora": "10:15", "estado": "PESAJE", "titulo": "Recepción externa", "area": "Almacén",
+      "detalle": "Almacén confirma la recepción directamente desde Recolección. GKN utiliza su formato externo y omite la etapa En tránsito."
+    },
+    "llegada": {
+      "hora": "10:15", "estado": "PESAJE", "titulo": "Llegada a planta", "area": "Almacén",
+      "detalle": "Almacén confirma la llegada del transporte a planta. Con el operador, el folio y la fecha de expedición identificados, pasa al pesaje."
+    },
+    "pesado": {
+      "hora": "10:25", "estado": "VERIFICAR_DATOS", "titulo": "Peso registrado", "area": "Almacén",
+      "detalle": "Almacén registra el peso de llegada. La diferencia con el peso previsto de entrada está dentro de la tolerancia de ±500 kg. SHyMA recibe el expediente para revisión.",
+      "cambios": { "pesado": true }
+    },
+    "observacion": {
+      "hora": "10:35", "estado": "CORRECCION_DATOS", "titulo": "Placas observadas", "area": "SHyMA",
+      "detalle": "SHyMA detecta que las placas capturadas difieren de las del documento de llegada. Envía la observación a Logística para corregir el dato firmado."
+    },
+    "rectificacion": {
+      "hora": "10:45", "estado": "RECOLECCION", "titulo": "Rectificación de placas", "area": "Logística",
+      "detalle": "Logística corrige las placas. Se conserva la versión anterior y se solicitan de nuevo las firmas del operador y del generador. No se repite el viaje.",
+      "cambios": { "corregido": true, "firmasTraslado": false }
+    },
+    "revalidar": {
+      "hora": "10:55", "estado": "VERIFICAR_DATOS", "titulo": "Nuevas firmas", "area": "Operador",
+      "detalle": "El generador y el operador firman la versión corregida. El expediente vuelve directamente a SHyMA con el mismo folio y pesaje.",
+      "cambios": { "firmasTraslado": true }
+    },
+    "validado": {
+      "hora": "11:10", "estado": "CONTADURIA", "titulo": "Datos validados", "area": "SHyMA",
+      "detalle": "SHyMA valida los datos del generador, el residuo, el destino, la bitácora y los comprobantes aplicables. El expediente pasa a Contaduría para firma.",
+      "cambios": { "validado": true }
+    },
+    "firma": {
+      "hora": "11:30", "estado": "RESGUARDO", "titulo": "Firma del destinatario", "area": "Contaduría",
+      "detalle": "Contaduría firma y sella el manifiesto. El PDF final queda listo para que SHyMA confirme el resguardo.",
+      "cambios": { "firmado": true }
+    },
+    "firmaExterna": {
+      "hora": "11:30", "estado": "RESGUARDO", "titulo": "Firma de Contaduría", "area": "Contaduría",
+      "detalle": "Contaduría registra la firma del formato externo. SHyMA recibe el expediente para adjuntar el PDF final.",
+      "cambios": { "firmado": true }
+    },
+    "archivo": {
+      "hora": "11:45", "estado": "RESGUARDO", "titulo": "PDF resguardado", "area": "SHyMA",
+      "detalle": "SHyMA confirma el resguardo del PDF. Aquí termina la simulación. El envío por correo es una acción independiente y queda fuera de esta prueba.",
+      "cambios": { "resguardado": true }
+    }
+  }
+}
