@@ -23,6 +23,7 @@ import { DESTINO_UST, FORMATO_FIJO_UST } from './manifiestos.emision';
 import { coordenadasUST } from './recoleccion.pdf';
 import { vistaUST } from './plantilla-ust-vista';
 import simulacion from './manifiestos.simulacion.json';
+import { pdfSimulacion, trazosSimulacion, vistasSimulacion } from './manifiestos.simulacion';
 
 const pdf = (field: string) => FileInterceptor(field, {
   limits: { fileSize: 10 * 1024 * 1024, files: 1 },
@@ -68,6 +69,8 @@ export class ManifiestosController {
       success: true,
       data: {
         ...simulacion,
+        documentos: vistasSimulacion(),
+        trazos: trazosSimulacion,
         destino: DESTINO_UST.destino_razon_social,
         instrucciones: FORMATO_FIJO_UST.instrucciones,
         plantilla: {
@@ -78,6 +81,21 @@ export class ManifiestosController {
         },
       },
     };
+  }
+
+  @Get('simulacion/:caso/:paso/pdf')
+  @Areas('seguridad')
+  @Header('Cache-Control', 'private, no-store')
+  @Header('X-Content-Type-Options', 'nosniff')
+  simulacionPDF(@Param('caso') casoId:string, @Param('paso', ParseIntPipe) paso:number) {
+    const caso=simulacion.casos.find(c=>c.id===casoId);
+    if(!caso || caso.id==='gkn' || paso<0 || paso>=caso.pasos.length)
+      throw new BadRequestException('Caso o etapa de PDF de simulación inválida.');
+    const buffer=pdfSimulacion(caso,paso);
+    return new StreamableFile(buffer,{
+      type:'application/pdf', disposition:'attachment; filename="SIMULACION-'+caso.id+'-paso-'+(paso+1)+'.pdf"',
+      length:buffer.length,
+    });
   }
 
   @Get('catalogos')
