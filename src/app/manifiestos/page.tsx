@@ -5,7 +5,7 @@ import { CamposUST, DestinatarioUST, FirmaUST, VisorUST, type DatosFijosUST } fr
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ArrowDownToLine, CheckCircle2, ClipboardCheck, FileText, FlaskConical, Mail, RefreshCw, Truck } from 'lucide-react';
+import { ArrowDownToLine, CheckCircle2, ChevronDown, ClipboardCheck, FileText, FlaskConical, Mail, RefreshCw, Truck } from 'lucide-react';
 import { useSocket } from '@/context/SocketContext';
 import { API_URL, apiFetch, pedir, sesionActual } from '@/utils/api';
 import FloatingModal from '@/components/FloatingModal';
@@ -423,6 +423,7 @@ export default function ManifiestosPage() {
   const router = useRouter();
   const area = useSyncExternalStore(subscribeArea, currentArea, serverArea);
   const [manifests, setManifests] = useState<Manifest[]>([]);
+  const [expandedCards, setExpandedCards] = useState<Set<number>>(() => new Set());
   const [catalogs, setCatalogs] = useState<Catalogs>({ productos: [], operadores: [], clientes: [], ordenes: [] });
   const [search, setSearch] = useState('');
   const [onlyPending, setOnlyPending] = useState(false);
@@ -639,6 +640,18 @@ export default function ManifiestosPage() {
         <input type="checkbox" checked={onlyPending} onChange={e => setOnlyPending(e.target.checked)} className="accent-amber-400" />
         Solo pendientes de OV ({manifests.filter(pendingOrder).length})
       </label>
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" disabled={!filtered.some(m => !expandedCards.has(m.id))}
+          onClick={() => setExpandedCards(prev => new Set([...prev, ...filtered.map(m => m.id)]))}
+          className="rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold hover:bg-slate-800 disabled:cursor-default disabled:opacity-40">Expandir visibles</button>
+        <button type="button" disabled={!filtered.some(m => expandedCards.has(m.id))}
+          onClick={() => setExpandedCards(prev => {
+            const next = new Set(prev);
+            filtered.forEach(m => next.delete(m.id));
+            return next;
+          })}
+          className="rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold hover:bg-slate-800 disabled:cursor-default disabled:opacity-40">Minimizar visibles</button>
+      </div>
       <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Buscar por folio, cliente, manifiesto o residuo" className="w-full max-w-lg rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm outline-none focus:border-cyan-600" />
     </div>
 
@@ -652,16 +665,38 @@ export default function ManifiestosPage() {
           </div>
           <div className="space-y-3 p-3">
             {!cards.length && <p className="rounded-lg border border-dashed border-slate-800 p-4 text-center text-xs text-slate-600">Sin manifiestos en esta etapa</p>}
-            {cards.map(m => <article key={m.id} className="rounded-xl border border-slate-700 bg-slate-950/80 p-3 shadow-sm">
-              <div className="flex items-start justify-between gap-2">
-                <div><p className="text-[10px] uppercase tracking-wider text-cyan-400">{m.no_Manifiesto ?? 'Pendiente de número'}</p><h3 className="mt-1 break-words font-semibold">{m.orden_venta?.folio ?? `Manifiesto #${m.id}`}</h3></div>
-                {pendingOrder(m)
-                  ? <span className="shrink-0 rounded-full bg-amber-950 px-2 py-1 text-[10px] text-amber-200">Pendiente de OV</span>
-                  : <span className={`shrink-0 rounded-full px-2 py-1 text-[10px] ${m.es_gkn ? 'bg-violet-950 text-violet-200' : 'bg-slate-800 text-slate-300'}`}>{m.es_gkn ? 'GKN' : 'OV'}</span>}
-              </div>
+            {cards.map(m => {
+              const expanded = expandedCards.has(m.id);
+              const folio = m.no_Manifiesto || `Manifiesto #${m.id}`;
+              const generador = m.razon_social_generadora ?? m.orden_venta?.cliente.nombre ?? 'Generador pendiente';
+              const panelId = `manifiesto-detalles-${m.id}`;
+              return <article key={m.id} className="overflow-hidden rounded-xl border border-slate-700 bg-slate-950/80 shadow-sm">
+              <h3>
+                <button type="button" aria-expanded={expanded} aria-controls={panelId}
+                  aria-label={`${expanded ? 'Minimizar' : 'Expandir'} ${folio} · ${generador}`}
+                  onClick={() => setExpandedCards(prev => {
+                    const next = new Set(prev);
+                    if (next.has(m.id)) next.delete(m.id); else next.add(m.id);
+                    return next;
+                  })}
+                  className="block w-full rounded-xl p-3 text-left hover:bg-slate-800/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-cyan-400">
+                  <span className="flex items-center justify-between gap-2">
+                    <span className="min-w-0 break-words text-sm font-semibold text-cyan-300">{folio}</span>
+                    <span className="flex shrink-0 items-center gap-1.5">
+                      {pendingOrder(m)
+                        ? <span className="rounded-full bg-amber-950 px-2 py-1 text-[10px] font-medium text-amber-200">Pendiente de OV</span>
+                        : <span className={`rounded-full px-2 py-1 text-[10px] font-medium ${m.es_gkn ? 'bg-violet-950 text-violet-200' : 'bg-slate-800 text-slate-300'}`}>{m.es_gkn ? 'GKN' : 'OV'}</span>}
+                      <ChevronDown size={16} aria-hidden="true" className={`text-slate-400 transition-transform motion-reduce:transition-none ${expanded ? 'rotate-180' : ''}`} />
+                    </span>
+                  </span>
+                  <span className="mt-1 block break-words text-xs font-semibold text-slate-100">{generador}</span>
+                  <span className="mt-0.5 block break-words text-[11px] font-normal text-slate-400">{m.nombre_residuo ?? 'Residuo pendiente'}{m.orden_venta?.folio && ` · ${m.orden_venta.folio}`}</span>
+                  {!expanded && m.motivo_correccion && <span className="mt-1 block text-[11px] font-medium text-amber-300">Observaciones pendientes</span>}
+                  {!expanded && m.resguardado_en && <span className="mt-1 block text-[11px] font-medium text-emerald-300">PDF resguardado</span>}
+                </button>
+              </h3>
+              <div id={panelId} hidden={!expanded} className={expanded ? 'border-t border-slate-800 px-3 pb-3' : 'hidden'}>
               <dl className="mt-3 space-y-1.5 text-xs">
-                <div className="flex justify-between gap-2"><dt className="text-slate-500">Generador</dt><dd className="text-right text-slate-300">{m.razon_social_generadora ?? m.orden_venta?.cliente.nombre ?? '—'}</dd></div>
-                <div className="flex justify-between gap-2"><dt className="text-slate-500">Residuo</dt><dd className="text-right text-slate-300">{m.nombre_residuo ?? '—'}</dd></div>
                 <div className="flex justify-between gap-2"><dt className="text-slate-500">{m.orden_venta?.tipo_venta === 'SERVICIO_REGENERACION' ? 'Peso previsto MP' : 'Peso pedido'}</dt><dd className="text-right text-slate-300">{m.orden_venta?.tipo_venta === 'SERVICIO_REGENERACION' ? (m.peso_pedido && Number(m.peso_pedido) !== Number(m.orden_venta.cantidad) ? `${m.peso_pedido} kg` : 'Sin previsión separada') : `${m.peso_pedido ?? m.orden_venta?.cantidad ?? '—'} ${m.peso_pedido || m.orden_venta?.unidad === 'Kilogramos' ? 'kg' : m.orden_venta?.unidad ?? ''}`}</dd></div>
                 {m.orden_venta?.tipo_venta === 'SERVICIO_REGENERACION' && <div className="flex justify-between gap-2"><dt className="text-slate-500">PT solicitado en OV</dt><dd className="text-right text-slate-300">{m.orden_venta.cantidad} {m.orden_venta.unidad}</dd></div>}
                 <div className="flex justify-between gap-2"><dt className="text-slate-500">Peso llegada</dt><dd className="text-right text-slate-300">{m.peso_llegada ? `${m.peso_llegada} kg` : '—'}</dd></div>
@@ -700,7 +735,9 @@ export default function ManifiestosPage() {
                   <> → {stages.find(stage => stage.id === event.estado_nuevo)?.label ?? event.estado_nuevo}</>
                 )}{event.accion === 'OV_CONCILIADA' && ` · ${event.datos?.folio_orden ?? ''}`}</span><span className="block text-slate-500">{event.actor?.nombre ?? event.actor_usuario} · {showDate(event.creado_en)}</span></li>)}</ol>
               </details>
-            </article>)}
+              </div>
+              </article>;
+            })}
           </div>
         </section>;
       })}
