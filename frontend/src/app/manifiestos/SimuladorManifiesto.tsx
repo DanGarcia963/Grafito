@@ -7,21 +7,31 @@ import {
   Truck, X,
 } from 'lucide-react';
 import { API_URL, apiFetch } from '@/utils/api';
+import VistaPreviaManifiesto from './VistaPreviaManifiesto';
+import styles from './simulador.module.css';
 
 type Etapas = readonly { id: string; label: string }[];
-type Caso = {
+export type Caso = {
   id: string; nombre: string; cliente: string; residuo: string; folio: string;
   orden: string | null; operador: string | null; placas: string | null; placasCorregidas?: string;
   previsto: number; recibido: number; pasos: string[];
 };
-type Avance = Partial<Record<
-  'emitido' | 'vinculada' | 'firmasTraslado' | 'pesado' | 'corregido' | 'validado' | 'firmado' | 'resguardado',
+export type Avance = Partial<Record<
+  'enPlanta' | 'emitido' | 'vinculada' | 'firmasTraslado' | 'pesado' | 'corregido' | 'validado' | 'firmado' | 'resguardado',
   boolean
 >>;
 type Evento = {
   hora: string; estado: string; titulo: string; area: string; detalle: string; cambios?: Avance;
 };
-type Simulacion = {
+export type Simulacion = {
+  plantilla: {
+    fondo: string; campos: Record<string, [number, number, number, number]>;
+    direccion: string; autorizacion: string;
+  };
+  ejemplo: {
+    fecha: string; transportista: string; responsable: string; receptor: string;
+    registroSCT: string; autorizacion: string; ruta: string; vehiculo: string;
+  };
   casos: Caso[]; eventos: Record<string, Evento>; destino: string; instrucciones: string;
 };
 
@@ -83,7 +93,9 @@ function Expediente({ caso, datos, avance }: { caso: Caso; datos: Simulacion; av
   </section>;
 }
 
-function Reproductor({ caso, datos, etapas }: { caso: Caso; datos: Simulacion; etapas: Etapas }) {
+function Reproductor({ caso, datos, etapas, ampliada, alternar }: {
+  caso: Caso; datos: Simulacion; etapas: Etapas; ampliada: boolean; alternar: () => void;
+}) {
   const pasos = caso.pasos.map(id => datos.eventos[id]);
   const ultimo = pasos.length - 1;
   const [indice, setIndice] = useState(0);
@@ -92,6 +104,7 @@ function Reproductor({ caso, datos, etapas }: { caso: Caso; datos: Simulacion; e
   const fin = indice === ultimo;
   const activo = !pausa && !fin;
   const evento = pasos[indice];
+  const etapa = etapas.find(e => e.id === evento.estado)?.label ?? evento.titulo;
   const Icono = caso.pasos[indice] === 'conciliar' ? Link2 : iconos[evento.estado] ?? FileText;
   // Cada posición se reconstruye desde cero para poder retroceder incluso tras una rectificación.
   const avance = pasos.slice(0, indice + 1).reduce<Avance>((prev, paso) => ({ ...prev, ...paso.cambios }), {});
@@ -132,55 +145,57 @@ function Reproductor({ caso, datos, etapas }: { caso: Caso; datos: Simulacion; e
   }
 
   return <>
-    <div className="relative grid min-h-0 flex-1 gap-3 overflow-y-auto overscroll-contain px-3 pb-3 md:grid-cols-[17.5rem_minmax(0,1fr)] md:gap-4 md:px-6 md:pb-4">
-      <section aria-label="Recorrido" className="flex flex-col gap-2 md:gap-3">
-        <div className="flex items-center justify-between text-xs">
-          <h3 className="font-semibold text-slate-200">Recorrido</h3>
-          <p className="tabular-nums text-slate-400">Paso {indice + 1} de {pasos.length}</p>
-        </div>
-        <select aria-label="Ir al paso" value={indice} onChange={e => irA(Number(e.target.value))}
-          className="w-full rounded-lg border border-slate-700 bg-slate-950 p-2.5 text-sm text-slate-100 md:hidden">
-          {pasos.map((p, i) => <option key={i} value={i}>{p.hora} · {p.titulo}</option>)}
-        </select>
-        <ol className="hidden flex-1 flex-col md:flex">
-          {pasos.map((p, i) => <li key={i} className="relative flex min-h-9 flex-1">
-            {i < ultimo && <span aria-hidden className={'absolute left-[21px] top-1/2 h-full w-px ' + (i < indice ? 'bg-teal-500' : 'bg-slate-700')} />}
-            <button type="button" onClick={() => irA(i)} aria-current={i === indice ? 'step' : undefined}
-              className={'relative flex w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-xs transition-colors ' + (i === indice
-                ? 'bg-teal-400/10 font-semibold text-teal-200 ring-1 ring-inset ring-teal-400/40'
-                : 'text-slate-300 hover:bg-slate-800')}>
-              <span className={'grid size-[23px] shrink-0 place-items-center rounded-full border text-[11px] tabular-nums ' +
-                (i === indice ? 'border-teal-300 bg-teal-300 font-bold text-slate-950' : i < indice
-                  ? 'border-teal-700 bg-teal-950 text-teal-300' : 'border-slate-600 bg-slate-900 text-slate-400')}>
-                {i < indice ? <Check size={13} aria-hidden /> : i + 1}
-              </span>
-              <span className="flex-1">{p.titulo}</span>
-              <span className={'font-mono text-[11px] ' + (i === indice ? 'text-teal-300' : 'text-slate-400')}>{p.hora}</span>
-            </button>
-          </li>)}
-        </ol>
-      </section>
+    <div className={styles.cuerpo}>
+      <div className={styles.contexto}>
+        <section aria-label="Recorrido" className={styles.recorrido}>
+          <div className="flex items-center justify-between text-xs">
+            <h3 className="font-semibold text-slate-200">Recorrido</h3>
+            <p className="tabular-nums text-slate-400">Paso {indice + 1} de {pasos.length}</p>
+          </div>
+          <select aria-label="Ir al paso" value={indice} onChange={e => irA(Number(e.target.value))}
+            className="w-full rounded-lg border border-slate-700 bg-slate-950 p-2.5 text-sm text-slate-100 min-[1240px]:hidden">
+            {pasos.map((p, i) => <option key={i} value={i}>{p.hora} · {p.titulo}</option>)}
+          </select>
+          <ol className="hidden flex-1 flex-col min-[1240px]:flex">
+            {pasos.map((p, i) => <li key={i} className="relative flex min-h-9 flex-1">
+              {i < ultimo && <span aria-hidden className={'absolute left-[21px] top-1/2 h-full w-px ' + (i < indice ? 'bg-teal-500' : 'bg-slate-700')} />}
+              <button type="button" onClick={() => irA(i)} aria-current={i === indice ? 'step' : undefined}
+                className={'relative flex w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-xs transition-colors ' + (i === indice
+                  ? 'bg-teal-400/10 font-semibold text-teal-200 ring-1 ring-inset ring-teal-400/40'
+                  : 'text-slate-300 hover:bg-slate-800')}>
+                <span className={'grid size-[23px] shrink-0 place-items-center rounded-full border text-[11px] tabular-nums ' +
+                  (i === indice ? 'border-teal-300 bg-teal-300 font-bold text-slate-950' : i < indice
+                    ? 'border-teal-700 bg-teal-950 text-teal-300' : 'border-slate-600 bg-slate-900 text-slate-400')}>
+                  {i < indice ? <Check size={13} aria-hidden /> : i + 1}
+                </span>
+                <span className="flex-1">{p.titulo}</span>
+                <span className={'font-mono text-[11px] ' + (i === indice ? 'text-teal-300' : 'text-slate-400')}>{p.hora}</span>
+              </button>
+            </li>)}
+          </ol>
+        </section>
 
-      <div className="flex min-w-0 flex-col gap-3">
-        <section aria-live="polite" aria-atomic="true" className="relative overflow-hidden rounded-xl border border-slate-700 bg-slate-950/60 p-3 sm:p-4 md:min-h-[144px]">
+        <section aria-live="polite" aria-atomic="true" className="relative shrink-0 rounded-xl border border-slate-700 bg-slate-950/60 p-3 sm:p-4">
           <div className="flex items-center gap-3">
             <span className={'rounded-lg p-2 ' + (evento.estado === 'CORRECCION_DATOS' ? 'bg-amber-400/10 text-amber-300' : 'bg-teal-400/10 text-teal-300')}>
               <Icono size={22} aria-hidden />
             </span>
             <div>
               <span className="text-[11px] font-semibold tracking-wide text-teal-200">{evento.hora} h · {evento.area}</span>
-              <h3 className="text-lg font-bold leading-tight text-white">{etapas.find(e => e.id === evento.estado)?.label}
+              <h3 className="text-lg font-bold leading-tight text-white">{etapa}
                 {fin && ' completado'}</h3>
             </div>
           </div>
           <p className="mt-2 text-[13px] leading-5 text-slate-300">{evento.detalle}</p>
-          <div ref={barra} aria-hidden className="absolute inset-x-0 bottom-0 h-0.5 origin-left bg-teal-400 motion-reduce:opacity-0" />
         </section>
-        <Expediente caso={caso} datos={datos} avance={avance} />
+        <div className={styles.resumen}><Expediente caso={caso} datos={datos} avance={avance} /></div>
       </div>
+      <VistaPreviaManifiesto datos={datos} caso={caso} avance={avance} indice={indice}
+        etapa={etapa} ampliada={ampliada} alternar={alternar} />
     </div>
 
-    <footer className="shrink-0 border-t border-slate-700 bg-slate-950/70 px-2 pb-2 pt-1 sm:px-4 sm:pb-3 sm:pt-2 md:px-6">
+    <footer className="relative shrink-0 border-t border-slate-700 bg-slate-950/70 px-2 pb-2 pt-1 sm:px-4 sm:pb-3 sm:pt-2 md:px-6">
+      <div ref={barra} aria-hidden className="absolute inset-x-0 top-0 h-0.5 origin-left bg-teal-400 motion-reduce:opacity-0" />
       <input type="range" aria-label="Posición de la simulación" min={0} max={ultimo} value={indice}
         aria-valuetext={evento.titulo} onChange={e => irA(Number(e.target.value))}
         className="block h-5 w-full cursor-pointer accent-teal-300" />
@@ -213,6 +228,7 @@ export default function SimuladorManifiesto({ etapas, onClose }: { etapas: Etapa
   const ventana = useRef<HTMLDialogElement>(null);
   const [datos, setDatos] = useState<Simulacion | null>(null);
   const [seleccion, setSeleccion] = useState(0);
+  const [ampliada, setAmpliada] = useState(false);
   const [error, setError] = useState('');
   const [intento, setIntento] = useState(0);
 
@@ -237,7 +253,7 @@ export default function SimuladorManifiesto({ etapas, onClose }: { etapas: Etapa
         if (!response.ok) throw new Error(response.status === 403
           ? 'Solo SHyMA puede abrir esta simulación.' : 'No se pudieron cargar los ejemplos.');
         const { data } = await response.json() as { data: Simulacion };
-        if (!data?.casos?.length || !data.casos.every(c => c.pasos.length && c.pasos.every(p => data.eventos[p])))
+        if (!data?.plantilla?.fondo || !data.ejemplo || !data.casos?.length || !data.casos.every(c => c.pasos.length && c.pasos.every(p => data.eventos[p])))
           throw new Error('No hay recorridos disponibles.');
         if (!controller.signal.aborted) setDatos(data);
       } catch (e) {
@@ -248,8 +264,13 @@ export default function SimuladorManifiesto({ etapas, onClose }: { etapas: Etapa
     return () => controller.abort();
   }, [intento]);
 
-  return <dialog ref={ventana} aria-labelledby="titulo-simulacion" aria-describedby="aviso-simulacion" onCancel={onClose}
-    className="m-auto max-h-[96dvh] w-[min(950px,96vw)] max-w-none overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl backdrop:bg-slate-950 open:flex open:flex-col">
+  return <dialog ref={ventana} aria-labelledby="titulo-simulacion" aria-describedby="aviso-simulacion"
+    onCancel={e => {
+      if (ampliada) { e.preventDefault(); setAmpliada(false); }
+      else onClose();
+    }}
+    data-ampliada={ampliada} data-lista={!!datos}
+    className={styles.ventana + ' m-auto overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl backdrop:bg-slate-950 open:flex open:flex-col'}>
     <header className="flex shrink-0 items-start justify-between gap-2 px-4 pt-4 md:px-6 md:pt-5">
       <div className="flex items-center gap-3">
         <span className="hidden rounded-xl border border-teal-800 bg-teal-950 p-2.5 text-teal-300 sm:inline-flex"><FlaskConical size={24} aria-hidden /></span>
@@ -269,7 +290,8 @@ export default function SimuladorManifiesto({ etapas, onClose }: { etapas: Etapa
           {c.nombre}
         </button>)}
       </div>
-      <Reproductor key={datos.casos[seleccion].id} caso={datos.casos[seleccion]} datos={datos} etapas={etapas} />
+      <Reproductor key={datos.casos[seleccion].id} caso={datos.casos[seleccion]} datos={datos} etapas={etapas}
+        ampliada={ampliada} alternar={() => setAmpliada(a => !a)} />
     </> : error ? <div className="space-y-3 p-8 text-center text-sm">
       <p role="alert" className="text-amber-200">{error}</p>
       <button type="button" className="rounded-lg border border-slate-700 px-3 py-2 hover:bg-slate-800"

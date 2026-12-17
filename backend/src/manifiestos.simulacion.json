@@ -1,4 +1,10 @@
 {
+  "ejemplo": {
+    "fecha": "17/12/2026", "transportista": "Transporte de prueba",
+    "responsable": "Responsable de prueba", "receptor": "Destinatario de prueba",
+    "registroSCT": "SCT-DEMO", "autorizacion": "SEMARNAT-DEMO",
+    "ruta": "Planta de prueba a US Technologies", "vehiculo": "Tortón"
+  },
   "casos": [
     {
       "id": "sin-ov", "nombre": "Sin OV inicial",
@@ -61,11 +67,13 @@
     },
     "llegadaExterna": {
       "hora": "10:15", "estado": "PESAJE", "titulo": "Recepción externa", "area": "Almacén",
-      "detalle": "Almacén confirma la recepción directamente desde Recolección. GKN utiliza su formato externo y omite la etapa En tránsito."
+      "detalle": "Almacén confirma la recepción directamente desde Recolección. GKN utiliza su formato externo y omite la etapa En tránsito.",
+      "cambios": { "enPlanta": true }
     },
     "llegada": {
       "hora": "10:15", "estado": "PESAJE", "titulo": "Llegada a planta", "area": "Almacén",
-      "detalle": "Almacén confirma la llegada del transporte a planta. Con el operador, el folio y la fecha de expedición identificados, pasa al pesaje."
+      "detalle": "Almacén confirma la llegada del transporte a planta. Con el operador, el folio y la fecha de expedición identificados, pasa al pesaje.",
+      "cambios": { "enPlanta": true }
     },
     "pesado": {
       "hora": "10:25", "estado": "VERIFICAR_DATOS", "titulo": "Peso registrado", "area": "Almacén",

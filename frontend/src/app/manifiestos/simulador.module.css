@@ -1,0 +1,78 @@
+.ventana {
+  width: min(1440px, 97vw);
+  max-width: none;
+  max-height: 96dvh;
+}
+.ventana[data-lista="true"] { height: min(1000px, 96dvh); }
+.cuerpo {
+  display: grid;
+  grid-template-columns: minmax(0, 1.14fr) minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+  gap: 16px;
+  padding: 0 20px 16px;
+}
+.contexto {
+  display: grid;
+  min-height: 0;
+  gap: 12px;
+  grid-template-columns: minmax(225px, .65fr) minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.recorrido { grid-row: 1 / -1; display: flex; flex-direction: column; gap: 8px; }
+.resumen { display: flex; min-width: 0; }
+.vista {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  background: #0b1325;
+  border: 1px solid #334155;
+  border-radius: 12px;
+  overflow: hidden;
+}
+.papel {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px;
+  scrollbar-color: #475569 #0b1325;
+  scrollbar-width: thin;
+  background: radial-gradient(ellipse at top, #26384d, #0e172a 80%);
+}
+.hoja {
+  display: block;
+  margin: auto;
+  aspect-ratio: 612 / 792;
+  width: 100%;
+  background: white;
+  box-shadow: 0 4px 15px #02061766;
+}
+@media (max-width: 1239px) {
+  .cuerpo { grid-template-columns: minmax(0, .84fr) minmax(0, 1fr); gap: 12px; padding-inline: 14px; }
+  .contexto { display: flex; flex-direction: column; }
+  .resumen { flex: 1; }
+  .recorrido { flex-shrink: 0; }
+}
+@media (max-width: 799px) {
+  .cuerpo { display: flex; flex-direction: column; padding: 0 12px 12px; overflow-y: auto; overscroll-behavior: contain; }
+  .contexto { display: contents; }
+  .vista { flex: none; }
+  .resumen { order: 4; }
+  .papel { padding: 7px; flex: none; }
+}
+.ventana[data-ampliada="true"] {
+  width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
+  border: 0;
+  border-radius: 0;
+}
+.ventana[data-ampliada="true"] > header,
+.ventana[data-ampliada="true"] > [role="group"],
+.ventana[data-ampliada="true"] .contexto { display: none; }
+.ventana[data-ampliada="true"] .cuerpo { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+.ventana[data-ampliada="true"] .vista { flex: 1; border: 0; border-radius: 0; }
+.ventana[data-ampliada="true"] .papel { flex: 1; overscroll-behavior: contain; }
