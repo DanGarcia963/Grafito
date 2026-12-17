@@ -5,7 +5,7 @@ export const camposUST:Record<string,string>={"registro_ambiental":"Registro amb
 const coords:Record<string,number[]>={"registro_ambiental":[55,123.5,422,137],"manifiesto":[432,123.5,519,137],"pagina":[529,123.5,579,137],"generador":[257.5,140.2,578.1,153.5],"domicilio_generador":[102.6,157.2,578.1,169.8],"municipio":[165.4,174.2,292,186.8],"telefono_generador":[325.5,174.2,421,186.8],"estado":[469.5,174.2,578.1,186.8],"residuo_1":[53,220.1,311,234.3],"capacidad_1":[317,220.1,373,234.3],"tipo_1":[379,220.1,424,234.3],"cantidad_1":[430,220.1,499,234.3],"unidad_1":[505,220.1,581,234.3],"residuo_2":[53,237.6,311,251.8],"capacidad_2":[317,237.6,373,251.8],"tipo_2":[379,237.6,424,251.8],"cantidad_2":[430,237.6,499,251.8],"unidad_2":[505,237.6,581,251.8],"residuo_3":[53,255.1,311,269.3],"capacidad_3":[317,255.1,373,269.3],"tipo_3":[379,255.1,424,269.3],"cantidad_3":[430,255.1,499,269.3],"unidad_3":[505,255.1,581,269.3],"instrucciones":[56,285.2,578.1,299.2],"responsable_generador":[61,361.5,371.1,375.3],"firma_generador":[393,335.5,573.1,375.3],"transportista":[243.6,389.7,578.1,403.5],"domicilio_transportista":[102.6,407.7,442.1,421.5],"telefono_transportista":[475.5,407.7,578.1,421.5],"registro_sct":[157.4,425.7,292,438.9],"autorizacion_transportista":[450.5,425.7,578.1,438.9],"nombre_transportista":[95.4,458.7,376.1,471.6],"firma_transportista":[393,458.5,573.1,496.8],"cargo_transportista":[89.4,476.2,376.1,489.5],"fecha_embarque":[151.4,493.7,376.1,506.6],"ruta":[56,524.2,578.1,538.2],"vehiculo":[151.4,542.5,344,556.7],"placas":[428.5,542.5,578.1,556.7],"destinatario":[178.6,562.2,344,576.5],"autorizacion_destinatario":[467.5,562.2,578.1,576.5],"direccion_destinatario":[105.6,581.2,578.1,595.5],"residuos_recibidos":[290.5,600.2,578.1,614.2],"observaciones":[129.6,619.2,578.1,632.8],"nombre_destinatario":[95.4,638.2,376.1,651.2],"firma_destinatario":[393,638,573.1,676.3],"cargo_destinatario":[89.4,655.7,376.1,668.7],"fecha_recepcion":[151.4,673.2,376.1,686.2]};
 export { coords as coordenadasUST };
 function fecha(v?:string){return v?v.slice(0,10).split('-').reverse().join('/'):'';}
-export function pdfRecoleccion(d:Datos,version:string,op?:Firma,gen?:Firma,dest?:Firma,sello?:string){
+export function camposDocumentoUST(d:Datos,op?:Firma,gen?:Firma,dest?:Firma):Datos{
  const campos:Datos=Object.fromEntries(Object.entries(camposUST).map(([k,label])=>[k,d[label]||'']));
  Object.assign(campos,{
   manifiesto:d.Folio,pagina:'1/1',generador:d.Generador,residuo_1:[d.Residuo,campos.cretib].filter(Boolean).join(' · '),
@@ -19,6 +19,10 @@ export function pdfRecoleccion(d:Datos,version:string,op?:Firma,gen?:Firma,dest?
   observaciones:d.Observaciones,nombre_destinatario:dest?.nombre,cargo_destinatario:dest?.cargo,
   fecha_recepcion:d['Fecha de recepción']||''
  });
+ return campos;
+}
+export function pdfRecoleccion(d:Datos,version:string,op?:Firma,gen?:Firma,dest?:Firma,sello?:string,esPrueba=false){
+ const campos=camposDocumentoUST(d,op,gen,dest);
  let stream='q 0.035 0.11 0.20 rg\n';
  function escribir(t:string,x:number,y:number,w:number,h:number){
   const s=t.replace(/[\r\n\t]/g,' ').replace(/[^\x20-\xff]/g,'?');
@@ -38,6 +42,7 @@ export function pdfRecoleccion(d:Datos,version:string,op?:Firma,gen?:Firma,dest?
  }
  marca('firma_generador',gen?.imagen);marca('firma_transportista',op?.imagen);
  marca('firma_destinatario',dest?.imagen,sello?1:0);marca('firma_destinatario',sello,2);
+ if(esPrueba)escribir('SIMULACION - SIN VALIDEZ',375,5,210,13);
  if(!dest)escribir(op&&gen?'RECOLECCIÓN · PENDIENTE DE RECEPCIÓN FINAL':'BORRADOR · PENDIENTE DE FIRMAS',398,58,186,13);
  stream+='Q\n';
  // Revisión incremental sobre el fondo vectorial específico de esta plantilla.

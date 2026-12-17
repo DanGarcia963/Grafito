@@ -2,6 +2,7 @@ import { ForbiddenException, type ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { createHash } from 'node:crypto';
 import { baseUST } from './plantilla-ust';
+import { pdfSimulacion, vistasSimulacion } from './manifiestos.simulacion';
 import { coordenadasUST } from './recoleccion.pdf';
 import { AuthGuard } from './auth/auth.guard';
 import { ManifiestosController } from './manifiestos.controller';
@@ -73,5 +74,32 @@ describe('Simulación de manifiestos', () => {
     expect(eventos.revalidar.cambios.firmasTraslado).toBe(true);
     expect(eventos.revalidar.estado).toBe('VERIFICAR_DATOS');
     expect(correccion.pasos.filter(p => p === 'pesado')).toHaveLength(1);
+  });
+  it('prepara cada vista con el mismo contenido de la etapa y mantiene la rectificación', () => {
+    const vistas=vistasSimulacion();
+    expect(vistas.gkn).toBeUndefined();
+    const c=casos.find(x=>x.id==='correccion')!;
+    const v=vistas.correccion;
+    expect(v).toHaveLength(c.pasos.length);
+    expect(v[0].campos.manifiesto||'').toBe('');
+    expect(v[1].campos.manifiesto).toBe(c.folio);
+    expect(v[2].marcas).toEqual(['generador','operador']);
+    expect(v[3].campos.fecha_recepcion).toBeTruthy();
+    expect(v[4].campos.residuos_recibidos).toBe(c.recibido+' kg');
+    expect(v[6].campos.placas).toBe(c.placasCorregidas);
+    expect(v[6].marcas).toEqual([]);
+    expect(v[7].marcas).toEqual(['generador','operador']);
+    expect(v[7].campos.residuos_recibidos).toBe(v[4].campos.residuos_recibidos);
+    expect(v.at(-1)?.marcas).toEqual(['generador','operador','destinatario','sello']);
+    const p=pdfSimulacion(c,c.pasos.length-1).toString('latin1');
+    expect(p.startsWith('%PDF-')).toBe(true);
+    expect(p).toContain('SIMULACION - SIN VALIDEZ');
+    expect(p).toContain(c.folio);
+  });
+
+  it('no emite el PDF externo de GKN ni permite índices fuera del recorrido', () => {
+    expect(()=>controller.simulacionPDF('gkn',0)).toThrow();
+    expect(()=>controller.simulacionPDF('correccion',1000)).toThrow();
+    expect(()=>controller.simulacionPDF('inexistente',0)).toThrow();
   });
 });
