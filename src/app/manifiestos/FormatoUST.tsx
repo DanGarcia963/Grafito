@@ -21,11 +21,13 @@ export function DestinatarioUST({ datos }: { datos?: DatosFijosUST }) {
   </section>;
 }
 
-export function CamposUST({datos,peso}:{datos?:Record<string,string>;peso?:string|null}){
+export function CamposUST({datos,peso,conResiduos=true}:{datos?:Record<string,string>;peso?:string|null;conResiduos?:boolean}){
  return <details open className="rounded-lg border border-teal-800 p-3">
-  <summary className="cursor-pointer text-teal-200">Formato UST · Generador, envases y ruta</summary>
-  <p className="my-2 text-xs">El primer residuo corresponde al producto seleccionado. Registra hasta tres residuos. Si son varios, desglosa la cantidad de cada uno. Usa las unidades del documento de origen.</p>
-  <div className="grid gap-3 sm:grid-cols-2">{Object.entries(campos).map(([k,title])=>
+  <summary className="cursor-pointer text-teal-200">{conResiduos?'Formato UST · Generador, envases y ruta':'Formato UST · Generador y ruta'}</summary>
+  <p className="my-2 text-xs">{conResiduos
+    ? 'El primer residuo corresponde al producto seleccionado. Registra hasta tres residuos. Si son varios, desglosa la cantidad de cada uno. Usa las unidades del documento de origen.'
+    : 'La empresa generadora captura los residuos, envases y cantidades en el portal del operador al firmar.'}</p>
+  <div className="grid gap-3 sm:grid-cols-2">{Object.entries(campos).filter(([k])=>conResiduos || (k!=='cretib'&&!/_[123]$/.test(k))).map(([k,title])=>
    <label key={k}>{title}<input className="field" name={'ust_'+k} type={k==='fecha_embarque'?'date':k.startsWith('cantidad_')?'number':'text'} min={k.startsWith('cantidad_')?'0.0001':undefined} step={k.startsWith('cantidad_')?'0.0001':undefined}
     defaultValue={datos?.[k]??(k==='cantidad_1'?peso||'':k==='unidad_1'&&peso?'kg':'')} maxLength={180}/></label>)}</div>
  </details>

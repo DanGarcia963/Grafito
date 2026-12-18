@@ -226,9 +226,10 @@ function CatalogField<T extends Person | Client | Product>({ kind, options, init
 }
 
 
-function OrderClientFields({ catalogs, register, complete = false }: {
+function OrderClientFields({ catalogs, register, registerProduct, complete = false }: {
   catalogs: Catalogs;
   register?: RegisterEntry<Client>;
+  registerProduct?: RegisterEntry<Product>;
   complete?: boolean;
 }) {
   const [orderId, setOrderId] = useState('');
@@ -257,6 +258,9 @@ function OrderClientFields({ catalogs, register, complete = false }: {
       <input type="checkbox" name="es_gkn" checked={gkn} onChange={e => setGkn(e.target.checked)} />
       Es GKN · enviar directamente a Recolección
     </label>}
+    {!complete && (gkn
+      ? <ProductField products={catalogs.productos} register={registerProduct} />
+      : <p className="text-xs text-teal-200 sm:col-span-2">La empresa generadora declarará de uno a tres residuos en el portal del operador antes de firmar. El peso previsto es solo una referencia para el pesaje.</p>)}
   </>;
 }
 
@@ -325,6 +329,7 @@ function MetadataInputs({ manifest, catalogs, register, registerProduct, withAss
   withAssignment?: boolean; allowGknEdit?: boolean; complete?: boolean;
 }) {
   const [generadora, setGeneradora] = useState(manifest?.razon_social_generadora ?? '');
+  const declaraGenerador = !complete && (withAssignment || !!manifest?.firmas_ust);
   const siglas = generadora.normalize('NFD').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3);
   return <div className="space-y-4 sm:col-span-2">
     {withAssignment && <div className="grid gap-3 sm:grid-cols-3">
@@ -345,15 +350,35 @@ function MetadataInputs({ manifest, catalogs, register, registerProduct, withAss
         if (key === 'razon_social_generadora') return <label key={key}>{label}
           <input name={key} required maxLength={200} value={generadora} onChange={e => setGeneradora(e.target.value)} className="field" />
         </label>;
-        if (key === 'nombre_residuo') return <ProductField key={key} products={catalogs.productos}
+        if (key === 'nombre_residuo') return declaraGenerador ? null : <ProductField key={key} products={catalogs.productos}
           current={manifest?.nombre_residuo} register={registerProduct} />;
         if (manifest?.es_gkn && !allowGknEdit && (key === 'transportista' || key.startsWith('transportista_'))) return null;
         return <label key={key}>{label}<input name={key} required={complete && key === 'linea_Produccion'} maxLength={key === 'transportista_placas' ? 40 : 200} defaultValue={asText(manifest?.[key])} className="field" /></label>;
       })}
     </div>
     <DestinatarioUST datos={catalogs.datos_fijos_ust} />
-    {!manifest?.es_gkn && <CamposUST datos={manifest?.formato_ust} peso={manifest?.peso_pedido}/>}
+    {!manifest?.es_gkn && <CamposUST datos={manifest?.formato_ust} peso={manifest?.peso_pedido} conResiduos={!declaraGenerador}/>}
+    {!withAssignment && manifest?.firmas_ust && <label className="flex gap-2 text-sm text-teal-200">
+      <input type="checkbox" name="revisar_residuos" />
+      Solicitar al generador que corrija los residuos y volver a pedir las dos firmas.
+    </label>}
     {!withAssignment&&manifest?.firmas_ust&&<p className="text-sm text-amber-300">Si cambias datos firmados, se archivará el original y se solicitarán de nuevo las dos firmas sin repetir el traslado.</p>}
+  </div>;
+}
+
+function ResiduosDeclarados({ manifest }: { manifest: Manifest }) {
+  const campos = manifest.formato_ust ?? {};
+  const nombres = [manifest.nombre_residuo, campos.residuo_2, campos.residuo_3];
+  if (!nombres.some(Boolean) || manifest.es_gkn) return null;
+  return <div className="mt-2 space-y-1 rounded-lg border border-teal-900 bg-teal-950/20 p-2 text-xs text-slate-200">
+    <p className="font-semibold text-teal-200">Residuos del manifiesto</p>
+    {nombres.map((nombre, i) => {
+      if (!nombre) return null;
+      const n = i + 1;
+      const cantidad = [campos['cantidad_' + n], campos['unidad_' + n]].filter(Boolean).join(' ');
+      return <p className="break-words" key={n}>{n}. {[nombre, i === 0 && campos.cretib,
+        campos['tipo_' + n], campos['capacidad_' + n], cantidad].filter(Boolean).join(' · ')}</p>;
+    })}
   </div>;
 }
 
@@ -368,6 +393,7 @@ function ChecklistInputs({ manifest, trazabilidad, consultando, errorTraza }: {
     return true;
   });
   return <div className="space-y-2">
+    <ResiduosDeclarados manifest={manifest} />
     {manifest.orden_venta?.tipo_venta === 'SERVICIO_REGENERACION' && (
       <section className="rounded-lg border border-cyan-900 bg-slate-950 p-3 text-xs text-slate-300">
         <strong className="text-cyan-200">Procedencia de materia prima · OV {manifest.orden_venta_id}</strong>
@@ -482,7 +508,8 @@ export default function ManifiestosPage() {
     if (onlyPending && !pendingOrder(m)) return false;
     if (!search.trim()) return true;
     const q = search.toLocaleLowerCase();
-    return [m.no_Manifiesto, m.razon_social_generadora, m.nombre_residuo, m.cliente?.nombre, m.orden_venta?.folio, m.orden_venta?.cliente.nombre, m.transportista]
+    return [m.no_Manifiesto, m.razon_social_generadora, m.nombre_residuo, m.formato_ust?.residuo_2, m.formato_ust?.residuo_3,
+      m.cliente?.nombre, m.orden_venta?.folio, m.orden_venta?.cliente.nombre, m.transportista]
       .some(v => String(v ?? '').toLocaleLowerCase().includes(q));
   }), [manifests, onlyPending, search]);
 
@@ -534,7 +561,7 @@ export default function ManifiestosPage() {
         cliente_id: form.get('cliente_id') || null,
         es_gkn: form.get('es_gkn') === 'on',
         razon_social_generadora: form.get('razon_social_generadora'),
-        producto_residuo_id: form.get('producto_residuo_id'),
+        ...(form.has('producto_residuo_id') ? { producto_residuo_id: form.get('producto_residuo_id') } : {}),
         peso_pedido: form.get('peso_pedido') || null,
       });
       setNotice(result.mensaje ?? 'Solicitud guardada. Logística asigna los pedidos sin operador.');
@@ -702,6 +729,7 @@ export default function ManifiestosPage() {
                 <div className="flex justify-between gap-2"><dt className="text-slate-500">Peso llegada</dt><dd className="text-right text-slate-300">{m.peso_llegada ? `${m.peso_llegada} kg` : '—'}</dd></div>
                 <div className="flex justify-between gap-2"><dt className="text-slate-500">Operador</dt><dd className="text-right text-slate-300">{m.operador?.nombre ?? '—'}</dd></div>
               </dl>
+              <ResiduosDeclarados manifest={m} />
               {(m.orden_venta || m.cliente) && <p className="mt-3 rounded-lg border border-slate-800 bg-slate-900 p-2 text-[11px] text-slate-400">{m.orden_venta?.cliente.nombre ?? m.cliente?.nombre}{area === 'seguridad' && ((m.cliente?.crm_perfil_comercial?.correo ?? m.orden_venta?.cliente.crm_perfil_comercial?.correo) ? ` · ${m.cliente?.crm_perfil_comercial?.correo ?? m.orden_venta?.cliente.crm_perfil_comercial?.correo}` : ' · sin correo registrado')}{m.orden_venta && <> · Compra {m.numero_compra ?? m.orden_venta.orden_cliente} · Recepción {m.orden_venta.materiales_recibidos?.length ? 'con vínculo directo' : 'revisar trazabilidad física en SHyMA'}</>}</p>}
               {m.motivo_correccion && <p className="mt-3 whitespace-pre-line rounded-lg border border-amber-900/70 bg-amber-950/40 p-2 text-[11px] text-amber-200">Observaciones SHyMA: {m.motivo_correccion}</p>}
               {area === 'seguridad' && !m.orden_venta_id && m.cliente && <button type="button" disabled={busy !== null}
@@ -760,9 +788,9 @@ export default function ManifiestosPage() {
           onSubmit={submitForm(modal.manifest.id, `/api/manifiestos/${modal.manifest.id}/conciliar-ov`,
             form => ({ orden_venta_id: form.get('orden_venta_id'), actualizado: modal.manifest?.actualizado_en }))} />}
       {modal.tipo === 'crear' && <form onSubmit={create}><fieldset disabled={busy !== null} className="grid gap-3 sm:grid-cols-2">
-        <OrderClientFields catalogs={catalogs} register={area === 'seguridad' ? registerClient : undefined} />
+        <OrderClientFields catalogs={catalogs} register={area === 'seguridad' ? registerClient : undefined}
+          registerProduct={area === 'seguridad' ? registerProduct : undefined} />
         <label>Razón social generadora<input name="razon_social_generadora" required maxLength={200} className="field" /></label>
-        <ProductField products={catalogs.productos} register={area === 'seguridad' ? registerProduct : undefined} />
         <label>Peso previsto del material a recibir (kg, opcional)<input name="peso_pedido" type="number" min="0.0001" step="0.0001" className="field" /></label>
         <DestinatarioUST datos={catalogs.datos_fijos_ust} />
         <p className="text-xs text-slate-400 sm:col-span-2">Logística asigna el operador y genera el folio al pasar a Recolección. Para GKN el folio se asigna al guardar esta solicitud.</p>
