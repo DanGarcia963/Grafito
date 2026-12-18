@@ -329,15 +329,34 @@ function MetadataInputs({ manifest, catalogs, register, registerProduct, withAss
   withAssignment?: boolean; allowGknEdit?: boolean; complete?: boolean;
 }) {
   const [generadora, setGeneradora] = useState(manifest?.razon_social_generadora ?? '');
+  const [automatico, setAutomatico] = useState(true);
+  const [folio, setFolio] = useState('');
   const declaraGenerador = !complete && (withAssignment || !!manifest?.firmas_ust);
   const siglas = generadora.normalize('NFD').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3);
   return <div className="space-y-4 sm:col-span-2">
     {withAssignment && <div className="grid gap-3 sm:grid-cols-3">
       <div className="rounded-lg border border-cyan-900 bg-cyan-950/30 p-3 text-xs text-slate-300">
-        <p className="font-semibold text-cyan-200" aria-live="polite">No. de manifiesto · {manifest?.no_Manifiesto || (siglas.length === 3 ? '###' + siglas : 'Automático')}</p>
-        {!manifest?.no_Manifiesto && <p className="mt-1">{siglas.length === 3
-          ? 'El sistema asigna el consecutivo de tres dígitos al guardar.'
-          : 'Las siglas se toman de las primeras tres letras de la razón social generadora.'}</p>}
+        {manifest?.no_Manifiesto ? <p className="font-semibold text-cyan-200">Folio asignado · {manifest.no_Manifiesto}</p> : <>
+          <label className="flex cursor-pointer items-center gap-2 font-semibold text-cyan-200">
+            <input type="checkbox" className="size-4 shrink-0 accent-cyan-400" checked={automatico}
+              onChange={e => setAutomatico(e.target.checked)} />
+            Generar folio automáticamente
+          </label>
+          <input type="hidden" name="folio_automatico" value={String(automatico)} />
+          {automatico ? <p className="mt-2" aria-live="polite">{siglas.length === 3
+            ? `El siguiente folio de la serie ###${siglas} se asignará al guardar.`
+            : 'Las siglas se toman de las primeras tres letras de la razón social generadora.'}</p>
+            : <label className="mt-2 block">No. de manifiesto
+              <input className="field font-mono" name="no_Manifiesto" required autoComplete="off"
+                placeholder={'001' + (siglas.length === 3 ? siglas : 'KIM')}
+                pattern={'(?!000)[0-9]{3}' + (siglas.length === 3 ? siglas : '[A-Z]{3}')}
+                title="Usa tres dígitos del 001 al 999 y las tres letras de la empresa."
+                value={folio} onChange={e => setFolio(e.target.value.trim().toUpperCase())} />
+              <span className="mt-1 block text-slate-300">{siglas.length === 3
+                ? `De 001${siglas} a 999${siglas}. La numeración automática continúa desde el folio más alto.`
+                : 'Escribe tres dígitos y las tres primeras letras de la empresa.'}</span>
+            </label>}
+        </>}
       </div>
       <label>Fecha de expedición <input required type="date" name="fecha_Expedicion" defaultValue={dateOnly(manifest?.fecha_Expedicion ?? new Date().toISOString())} className="field" /></label>
       <CatalogField kind="Operador" required options={catalogs.operadores.map(p => ({
