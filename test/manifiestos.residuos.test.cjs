@@ -104,8 +104,10 @@ test('el generador y el operador firman la misma declaración en PostgreSQL en m
   assert.equal(segundo.datos['Residuo 3 y CRETIB'],'');
   assert.equal(await db.manifiesto_eventos.count({where:{manifiesto_id:otro,accion:'RECOLECCION_CONFIRMADA'}}),1);
   await db.manifiestos.update({where:{id},data:{estado:'CORRECCION_DATOS',peso_llegada:980,fecha_recepcion_almacen:new Date()}});
-  await servicio.corregir(id,{revisar_residuos:'on',nombre_residuo:'Ignorar',ust_cantidad_1:'1'},usuario);
+  await servicio.corregir(id,{destino:'VERIFICAR_DATOS',revisar_residuos:'on',nombre_residuo:'Ignorar',ust_cantidad_1:'1'},usuario);
   const corregido=await leer(id);
+  assert.equal(corregido.estado,'CORRECCION_DATOS');
+  await assert.rejects(servicio.corregir(id,{},usuario),{status:409});
   assert.equal(corregido.datos.Residuo,'Aceite');
   assert.equal(corregido.datos['Cantidad declarada 1'],'601.5');
   assert.ok(corregido.rectificacion && !corregido.generador);
@@ -116,4 +118,21 @@ test('el generador y el operador firman la misma declaración en PostgreSQL en m
   assert.equal(final.formato_ust.residuo_2,undefined);
   assert.equal(final.peso_llegada.toString(),'980');
   assert.equal((await pg.query('SELECT evidencia FROM manifiesto_versiones_ust')).rows[0].evidencia.datos['Residuo 3 y CRETIB'],'Grasa · T');
+
+  const checklist=Object.fromEntries(Object.keys(require('../dist/manifiestos.logic').ETIQUETAS_CHECKLIST).map(k=>[k,true]));
+  await servicio.verificar(id,{checklist},usuario);
+  assert.equal(await leer(id),undefined);
+  const revision=await servicio.corregir(id,{transportista_placas:'X-2'},usuario);
+  assert.equal(revision.data.estado,'CORRECCION_DATOS');
+  const nueva=await leer(id);
+  await guardar({version:nueva.version,generador,residuos:residuos.slice(0,1)});
+  const parcial=await leer(id);
+  assert.equal(parcial.estado,'CORRECCION_DATOS');
+  await guardar({version:parcial.version,operador,confirmar:true});
+  const listo=await db.manifiestos.findUniqueOrThrow({where:{id}});
+  assert.equal(listo.estado,'CONTADURIA');
+  assert.equal(listo.formato_ust.destino_firmas,undefined);
+  assert.equal(listo.no_Manifiesto,final.no_Manifiesto);
+  assert.equal(listo.peso_llegada.toString(),'980');
+  assert.equal(await leer(id),undefined);
 });

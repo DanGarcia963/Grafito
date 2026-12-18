@@ -16,6 +16,15 @@ type Registro = {manifiesto_id:number;operador_id:number;version:string;datos:Da
 const sha=(v:string|Buffer)=>createHash('sha256').update(v).digest('hex');
 // Los pedidos anteriores al cambio también deben mostrar los valores fijos.
 // Desde la primera firma se usa exclusivamente la copia guardada del viaje.
+const visiblesOperador: Prisma.manifiestosWhereInput = {
+ OR: [
+  {estado:{in:['RECOLECCION','EN_TRANSITO']}},
+  ...['CONTADURIA','VERIFICAR_DATOS'].map(destino=>({
+   estado:'CORRECCION_DATOS' as const, formato_ust:{path:['destino_firmas'],equals:destino},
+  })),
+ ],
+};
+
 function borradorUST(m: Viaje, tieneFirmas: boolean) {
  if (m.estado !== 'PEDIDO' && (m.estado !== 'RECOLECCION' || tieneFirmas)) return m;
  return { ...m, ...DESTINO_UST, formato_ust: { ...(m.formato_ust as Datos), ...FORMATO_FIJO_UST } };
@@ -58,10 +67,10 @@ export class OperadorController {
  @Get() @Header('Cache-Control','no-store')
  async lista(@Req() req:R){
   const u=req.usuario,c=await this.cuenta(u);
-  const viajes=await this.db.manifiestos.findMany({where:{operador_id:u.personaId,estado:{in:['RECOLECCION','EN_TRANSITO']},es_gkn:false},include,orderBy:{id:'desc'}});
-  const firmas=await this.db.$queryRaw<Registro[]>`select r.manifiesto_id,r.version,r.operador,r.generador,r.confirmado from manifiesto_recolecciones r join manifiestos m on m.id=r.manifiesto_id where r.operador_id=${u.personaId} and m.operador_id=r.operador_id and not m.es_gkn and m.estado in ('RECOLECCION','EN_TRANSITO')`;
+  const viajes=await this.db.manifiestos.findMany({where:{operador_id:u.personaId,...visiblesOperador,es_gkn:false},include,orderBy:{id:'desc'}});
+  const firmas=await this.db.$queryRaw<Registro[]>`select r.manifiesto_id,r.version,r.operador,r.generador,r.confirmado from manifiesto_recolecciones r join manifiestos m on m.id=r.manifiesto_id where r.operador_id=${u.personaId} and m.operador_id=r.operador_id and not m.es_gkn and m.estado in ('RECOLECCION','EN_TRANSITO','CORRECCION_DATOS')`;
   // El dispositivo conserva solo nombres para el selector sin conexión.
-  const productos=viajes.some(v=>v.estado==='RECOLECCION') ? await this.db.productos_materiales.findMany({
+  const productos=viajes.some(v=>v.estado!=='EN_TRANSITO') ? await this.db.productos_materiales.findMany({
    select:{nombre_Producto:true},orderBy:{nombre_Producto:'asc'},distinct:['nombre_Producto'],
   }) : [];
   return {...c,productos:productos.map(p=>p.nombre_Producto),viajes:viajes.map(m=>{
@@ -81,7 +90,7 @@ export class OperadorController {
  async pdf(@Req() req:R,@Param('id',ParseIntPipe) id:number){
   const u=req.usuario;
   if(u.area==='operador')await this.cuenta(u);
-  const m=await this.db.manifiestos.findFirst({where:{id,...manifiestoVigente,...(u.area==='operador'?{operador_id:u.personaId,es_gkn:false,estado:{in:['RECOLECCION','EN_TRANSITO']}}:{})},include});
+  const m=await this.db.manifiestos.findFirst({where:{id,...manifiestoVigente,...(u.area==='operador'?{operador_id:u.personaId,es_gkn:false,...visiblesOperador}:{})},include});
   if(!m)throw new NotFoundException();
   const [r]=await this.db.$queryRaw<(Registro&{pdf:Uint8Array|null})[]>`select * from manifiesto_recolecciones where manifiesto_id=${id}`;
   if(u.area==='operador' && r && r.operador_id!==u.personaId)throw new ForbiddenException();
@@ -121,7 +130,9 @@ export class OperadorController {
    if((b.version!==base.version && !reenvio) || (prev && declaracion && !reenvio))
     throw new ConflictException('El documento ya cambió o fue firmado. Sincroniza antes de continuar.');
    if(prev?.confirmado&&b.confirmar===true)return;
-   if(m.estado!=='RECOLECCION')throw new ConflictException('El viaje ya no está en Recolección.');
+   const destino=(m.formato_ust as Datos)?.destino_firmas;
+   const rectificando=m.estado==='CORRECCION_DATOS' && (destino==='VERIFICAR_DATOS'||destino==='CONTADURIA');
+   if(!rectificando && m.estado!=='RECOLECCION')throw new ConflictException('El viaje ya no está en Recolección.');
    // Los viajes de la versión anterior pueden tener una firma o una captura pendiente en el dispositivo.
    if(!prev && !declaracion && !m.nombre_residuo)
     throw new BadRequestException('El generador debe registrar los residuos y firmar antes que el operador.');
@@ -155,10 +166,13 @@ export class OperadorController {
    await tx.$executeRaw`insert into manifiesto_recolecciones(manifiesto_id,operador_id,version,datos,operador,generador,confirmado,pdf,huella)
     values(${id},${u.personaId},${f.version},${JSON.stringify(f.datos)}::jsonb,${operador?JSON.stringify(operador):null}::jsonb,${generador?JSON.stringify(generador):null}::jsonb,${fin?new Date():null},${pdf},${huella})
     on conflict(manifiesto_id) do update set operador=excluded.operador,generador=excluded.generador,confirmado=excluded.confirmado,pdf=excluded.pdf,huella=excluded.huella`;
-   const siguiente=f.rectificacion?'VERIFICAR_DATOS':'EN_TRANSITO';
+   const formatoFinal={...((declaracion?.formato_ust ?? borrador.formato_ust) as Datos)};
+   delete formatoFinal.destino_firmas;
+   const siguiente=rectificando?destino:f.rectificacion?'VERIFICAR_DATOS':'EN_TRANSITO';
    if(fin||!prev)await tx.manifiestos.update({where:{id},data:{
     ...(!prev ? { ...DESTINO_UST, formato_ust:borrador.formato_ust as Datos, ...declaracion } : {}),
     ...(fin ? { estado:siguiente } : {}),
+    ...(fin && rectificando ? {formato_ust:formatoFinal,motivo_correccion:null} : {}),
    }});
    if(fin||nuevas.length)await tx.manifiesto_eventos.create({data:{manifiesto_id:id,estado_anterior:m.estado,estado_nuevo:fin?siguiente:m.estado,accion:fin?'RECOLECCION_CONFIRMADA':'FIRMA_RECOLECCION',actor_persona_id:u.personaId,actor_usuario:u.usuario,datos:{version:f.version,nuevas,huella,
     ...(!prev && declaracion?{residuos_declarados:b.residuos.length}:{})}}});

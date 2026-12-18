@@ -72,7 +72,12 @@ test('conciliación de manifiestos en PostgreSQL en memoria', async t => {
     await assert.rejects(service.crearCompleto({ ...completo, cliente_id: null }, {}, user), /cliente/);
     await assert.rejects(service.crearCompleto({ ...completo, transportista: '' }, {}, user), /Transportista/);
     const gkn = await service.crear({ es_gkn: true, producto_residuo_id: 1 }, user);
-    assert.equal(gkn.data.estado, 'RECOLECCION');
+    assert.equal(gkn.data.estado, 'PEDIDO');
+    assert.equal(gkn.data.no_Manifiesto, null);
+    assert.equal((await service.proximoFolio('GKN')).folio, '001GKN');
+    const asignado = await service.asignar(gkn.data.id, { operador_id: 2, fecha_Expedicion: '2026-12-16' }, user);
+    assert.equal(asignado.data.no_Manifiesto, '001GKN');
+    assert.equal(asignado.data.estado, 'RECOLECCION');
   });
 
   await t.test('solo se integra la tarjeta automática vacía y se conserva el pedido real', async () => {
@@ -117,10 +122,17 @@ test('conciliación de manifiestos en PostgreSQL en memoria', async t => {
     assert.equal(m.estado, 'VERIFICAR_DATOS');
     assert.equal(m.orden_venta_id, null);
     await service.verificar(m.id, { checklist: {} }, user);
-    const corregido = await service.corregir(m.id, { es_gkn: false }, user);
+    await assert.rejects(service.corregir(m.id, {}, user), /SHyMA/);
+    const corregido = await service.corregir(m.id, { es_gkn: false, destino:'VERIFICAR_DATOS' }, user);
     assert.equal(corregido.data.estado, 'VERIFICAR_DATOS');
     assert.equal(corregido.data.no_Manifiesto, m.no_Manifiesto);
     assert.equal(corregido.data.es_gkn, false);
+    const checklist = Object.fromEntries(Object.keys(require('../dist/manifiestos.logic').ETIQUETAS_CHECKLIST).map(k=>[k,true]));
+    const validado = await service.verificar(m.id, { checklist }, user);
+    assert.deepEqual(validado.faltantes, []);
+    assert.equal(validado.data.estado, 'CORRECCION_DATOS');
+    await assert.rejects(service.firmar(m.id, user));
+    assert.equal((await service.corregir(m.id, {}, user)).data.estado, 'CONTADURIA');
   });
 
   await t.test('en Resguardo se comprueban peso, compra y procedencia sin reescribir el documento', async () => {
@@ -149,6 +161,8 @@ test('conciliación de manifiestos en PostgreSQL en memoria', async t => {
     const primero = await registrar(' 025kim ');
     assert.equal(primero.data.no_Manifiesto, '025KIM');
     const { data: pedido } = await service.crear(solicitud, user);
+    assert.equal(pedido.no_Manifiesto, null);
+    assert.equal((await service.proximoFolio('KIM')).folio, '026KIM');
     const asignar = folio => service.asignar(pedido.id, {
       ...completo, folio_automatico: false, no_Manifiesto: folio,
     }, user);

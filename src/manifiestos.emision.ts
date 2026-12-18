@@ -58,6 +58,12 @@ export async function siguienteFolio(tx: Prisma.TransactionClient, razonSocial: 
   // Leer el último en otra sentencia, después de obtener el bloqueo, permite
   // ver el número que haya confirmado una solicitud simultánea.
   await bloquearSerie(tx, siglas);
+  return consultarFolio(tx, siglas);
+}
+
+// La consulta de pantalla no reserva ni consume el consecutivo.
+export async function consultarFolio(tx: Prisma.TransactionClient, serieSolicitada: string) {
+  const siglas = siglasGeneradora(serieSolicitada);
   const [serie] = await tx.$queryRaw<{ ultimo: number }[]>`
     SELECT coalesce(max(left(btrim("no_Manifiesto"), 3)::int), 0) AS ultimo
     FROM manifiestos
