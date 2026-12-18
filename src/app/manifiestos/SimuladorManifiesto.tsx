@@ -71,7 +71,7 @@ function Expediente({ caso, datos, avance }: { caso: Caso; datos: Simulacion; av
         {avance.vinculada ? caso.orden : externo ? 'Sin OV' : 'Por conciliar'}
       </dd></div>
       <div><dt>Operador y placas</dt><dd>
-        {externo ? 'Formato externo' : !avance.emitido ? 'Por asignar' :
+        {!avance.emitido ? 'Por asignar' : externo ? caso.operador :
           <>{caso.operador} · {avance.corregido ? caso.placasCorregidas : caso.placas}</>}
       </dd></div>
       <div><dt>Peso previsto de entrada</dt><dd>{kg(caso.previsto)}</dd></div>
