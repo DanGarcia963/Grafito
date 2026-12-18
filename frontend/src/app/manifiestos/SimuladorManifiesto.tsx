@@ -8,15 +8,17 @@ import {
 } from 'lucide-react';
 import { API_URL, apiFetch } from '@/utils/api';
 import VistaPreviaManifiesto from './VistaPreviaManifiesto';
+import styles from './simulador.module.css';
 
 type Etapas = readonly { id: string; label: string }[];
 export type Caso = {
   id: string; nombre: string; cliente: string; residuo: string; folio: string;
   orden: string | null; operador: string | null; placas: string | null; placasCorregidas?: string;
   previsto: number; recibido: number; pasos: string[];
+  residuos?: {nombre: string}[];
 };
 export type Avance = Partial<Record<
-  'emitido' | 'vinculada' | 'firmasTraslado' | 'enPlanta' | 'pesado' | 'corregido' | 'validado' | 'firmado' | 'resguardado',
+  'emitido' | 'vinculada' | 'declarado' | 'firmasTraslado' | 'enPlanta' | 'pesado' | 'corregido' | 'validado' | 'firmado' | 'resguardado',
   boolean
 >>;
 type Evento = {
@@ -63,7 +65,8 @@ function Expediente({ caso, datos, avance }: { caso: Caso; datos: Simulacion; av
     </div>
     <dl className="grid flex-1 grid-cols-2 content-evenly gap-x-3 gap-y-2 py-2.5 text-xs sm:gap-y-2.5 sm:py-3 font-semibold sm:text-[13px] [&_dt]:mb-0.5 [&_dt]:text-[11px] [&_dt]:font-normal [&_dt]:text-slate-600">
       <div><dt>Generador</dt><dd>{caso.cliente}</dd></div>
-      <div><dt>Residuo</dt><dd>{caso.residuo}</dd></div>
+      <div><dt>Residuos</dt><dd>{externo ? caso.residuo : !avance.declarado ? 'Por declarar'
+        : caso.residuos?.map(r => r.nombre).join(' · ') ?? caso.residuo}</dd></div>
       <div><dt>Orden de venta</dt><dd className={avance.vinculada ? 'text-teal-700' : 'text-amber-800'}>
         {avance.vinculada ? caso.orden : externo ? 'Sin OV' : 'Por conciliar'}
       </dd></div>
@@ -90,13 +93,14 @@ function Expediente({ caso, datos, avance }: { caso: Caso; datos: Simulacion; av
   </section>;
 }
 
-function Reproductor({ caso, datos, etapas }: { caso: Caso; datos: Simulacion; etapas: Etapas }) {
+function Reproductor({ caso, datos, etapas, ampliado, alternar }: {
+  caso: Caso; datos: Simulacion; etapas: Etapas; ampliado: boolean; alternar: () => void;
+}) {
   const pasos = caso.pasos.map(id => datos.eventos[id]);
   const ultimo = pasos.length - 1;
   const [indice, setIndice] = useState(0);
   const [pausa, setPausa] = useState(false);
   const [velocidad, setVelocidad] = useState(1);
-  const [ampliado,setAmpliado]=useState(false);
   const fin = indice === ultimo;
   const activo = !pausa && !fin;
   const evento = pasos[indice];
@@ -140,8 +144,8 @@ function Reproductor({ caso, datos, etapas }: { caso: Caso; datos: Simulacion; e
   }
 
   return <>
-    <div className={"relative grid min-h-0 flex-1 gap-3 overflow-y-auto overscroll-contain px-3 pb-3 md:gap-4 md:px-6 md:pb-4 "+(ampliado?"grid-cols-1":"md:grid-cols-[17.5rem_minmax(0,1fr)]")}>
-      <section aria-label="Recorrido" className={ampliado?"hidden":"flex flex-col gap-2 md:gap-3"}>
+    <div className={ampliado ? 'flex min-h-0 flex-1 flex-col' : 'relative grid min-h-0 flex-1 gap-3 overflow-y-auto overscroll-contain px-3 pb-3 md:gap-4 md:px-6 md:pb-4 md:grid-cols-[17.5rem_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)]'}>
+      <section aria-label="Recorrido" className={ampliado?"hidden":"flex flex-col gap-2 md:gap-3 md:overflow-y-auto"}>
         <div className="flex items-center justify-between text-xs">
           <h3 className="font-semibold text-slate-200">Recorrido</h3>
           <p className="tabular-nums text-slate-400">Paso {indice + 1} de {pasos.length}</p>
@@ -169,8 +173,8 @@ function Reproductor({ caso, datos, etapas }: { caso: Caso; datos: Simulacion; e
         </ol>
       </section>
 
-      <div className="flex min-w-0 flex-col gap-3">
-        <section aria-live="polite" aria-atomic="true" className="relative overflow-hidden rounded-xl border border-slate-700 bg-slate-950/60 p-3 sm:p-4 md:min-h-[144px]">
+      <div className={ampliado ? "flex min-h-0 flex-1 flex-col" : "flex min-w-0 flex-col gap-3 md:min-h-0 md:overflow-y-auto"}>
+        <section hidden={ampliado} aria-live="polite" aria-atomic="true" className="relative shrink-0 overflow-hidden rounded-xl border border-slate-700 bg-slate-950/60 p-3 sm:p-4">
           <div className="flex items-center gap-3">
             <span className={'rounded-lg p-2 ' + (evento.estado === 'CORRECCION_DATOS' ? 'bg-amber-400/10 text-amber-300' : 'bg-teal-400/10 text-teal-300')}>
               <Icono size={22} aria-hidden />
@@ -182,18 +186,18 @@ function Reproductor({ caso, datos, etapas }: { caso: Caso; datos: Simulacion; e
             </div>
           </div>
           <p className="mt-2 text-[13px] leading-5 text-slate-300">{evento.detalle}</p>
-          <div ref={barra} aria-hidden className="absolute inset-x-0 bottom-0 h-0.5 origin-left bg-teal-400 motion-reduce:opacity-0" />
         </section>
         <VistaPreviaManifiesto caso={caso} datos={datos} indice={indice} ampliado={ampliado} onPausa={()=>setPausa(true)}
-          onAmpliar={()=>{setPausa(true);setAmpliado(v=>!v);}}/>
-        <details className="rounded-xl border border-slate-700 bg-slate-950/50 p-2.5" open={caso.id==='gkn'?true:undefined}>
+          onAmpliar={alternar}/>
+        <details hidden={ampliado} className="shrink-0 rounded-xl border border-slate-700 bg-slate-950/50 p-2.5" open={caso.id==='gkn'?true:undefined}>
           <summary className="cursor-pointer px-1 py-1 text-xs font-semibold text-slate-300">Datos y controles del expediente</summary>
           <div className="mt-2"><Expediente caso={caso} datos={datos} avance={avance}/></div>
         </details>
       </div>
     </div>
 
-    <footer className="shrink-0 border-t border-slate-700 bg-slate-950/70 px-2 pb-2 pt-1 sm:px-4 sm:pb-3 sm:pt-2 md:px-6">
+    <footer className="relative shrink-0 border-t border-slate-700 bg-slate-950/70 px-2 pb-2 pt-1 sm:px-4 sm:pb-3 sm:pt-2 md:px-6">
+      <div ref={barra} aria-hidden className="absolute inset-x-0 top-0 h-0.5 origin-left bg-teal-400 motion-reduce:opacity-0" />
       <input type="range" aria-label="Posición de la simulación" min={0} max={ultimo} value={indice}
         aria-valuetext={evento.titulo} onChange={e => irA(Number(e.target.value))}
         className="block h-5 w-full cursor-pointer accent-teal-300" />
@@ -226,6 +230,7 @@ export default function SimuladorManifiesto({ etapas, onClose }: { etapas: Etapa
   const ventana = useRef<HTMLDialogElement>(null);
   const [datos, setDatos] = useState<Simulacion | null>(null);
   const [seleccion, setSeleccion] = useState(0);
+  const [ampliado, setAmpliado] = useState(false);
   const [error, setError] = useState('');
   const [intento, setIntento] = useState(0);
 
@@ -261,8 +266,13 @@ export default function SimuladorManifiesto({ etapas, onClose }: { etapas: Etapa
     return () => controller.abort();
   }, [intento]);
 
-  return <dialog ref={ventana} aria-labelledby="titulo-simulacion" aria-describedby="aviso-simulacion" onCancel={onClose}
-    className="m-auto max-h-[96dvh] w-[min(1250px,96vw)] max-w-none overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl backdrop:bg-slate-950 open:flex open:flex-col">
+  return <dialog ref={ventana} aria-labelledby="titulo-simulacion" aria-describedby="aviso-simulacion"
+    data-ampliada={ampliado} data-lista={!!datos}
+    onCancel={e => {
+      if (ampliado) { e.preventDefault(); setAmpliado(false); }
+      else onClose();
+    }}
+    className={styles.ventana + ' m-auto overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl backdrop:bg-slate-950 open:flex open:flex-col'}>
     <header className="flex shrink-0 items-start justify-between gap-2 px-4 pt-4 md:px-6 md:pt-5">
       <div className="flex items-center gap-3">
         <span className="hidden rounded-xl border border-teal-800 bg-teal-950 p-2.5 text-teal-300 sm:inline-flex"><FlaskConical size={24} aria-hidden /></span>
@@ -282,7 +292,8 @@ export default function SimuladorManifiesto({ etapas, onClose }: { etapas: Etapa
           {c.nombre}
         </button>)}
       </div>
-      <Reproductor key={datos.casos[seleccion].id} caso={datos.casos[seleccion]} datos={datos} etapas={etapas} />
+      <Reproductor key={datos.casos[seleccion].id} caso={datos.casos[seleccion]} datos={datos} etapas={etapas}
+        ampliado={ampliado} alternar={() => setAmpliado(v => !v)} />
     </> : error ? <div className="space-y-3 p-8 text-center text-sm">
       <p role="alert" className="text-amber-200">{error}</p>
       <button type="button" className="rounded-lg border border-slate-700 px-3 py-2 hover:bg-slate-800"

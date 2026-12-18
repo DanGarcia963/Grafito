@@ -9,8 +9,8 @@ export function camposDocumentoUST(d:Datos,op?:Firma,gen?:Firma,dest?:Firma):Dat
  const campos:Datos=Object.fromEntries(Object.entries(camposUST).map(([k,label])=>[k,d[label]||'']));
  Object.assign(campos,{
   manifiesto:d.Folio,pagina:'1/1',generador:d.Generador,residuo_1:[d.Residuo,campos.cretib].filter(Boolean).join(' · '),
-  cantidad_1:campos.cantidad_1||(!campos.residuo_2?d['Peso previsto (kg)']:''),
-  unidad_1:campos.unidad_1||(!campos.residuo_2&&d['Peso previsto (kg)']?'kg':''),
+  cantidad_1:campos.cantidad_1||(d.Residuo&&!campos.residuo_2?d['Peso previsto (kg)']:''),
+  unidad_1:campos.unidad_1||(d.Residuo&&!campos.residuo_2&&d['Peso previsto (kg)']?'kg':''),
   responsable_generador:gen?.nombre,transportista:d.Transportista,registro_sct:d['Registro SCT'],
   autorizacion_transportista:d['SEMARNAT transporte'],nombre_transportista:op?.nombre||d.Operador,
   cargo_transportista:op?.cargo||'Operador',fecha_embarque:fecha(campos.fecha_embarque),

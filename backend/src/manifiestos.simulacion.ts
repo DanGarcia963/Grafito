@@ -1,10 +1,11 @@
-import { camposDocumentoUST, pdfRecoleccion, type Datos, type Firma } from './recoleccion.pdf';
+import { camposDocumentoUST, camposUST, pdfRecoleccion, type Datos, type Firma } from './recoleccion.pdf';
+import { declararResiduos } from './manifiestos.residuos';
 import { DESTINO_UST, FORMATO_FIJO_UST } from './manifiestos.emision';
 import simulacion from './manifiestos.simulacion.json';
 
 type Caso = (typeof simulacion.casos)[number];
 type Marca = 'generador' | 'operador' | 'destinatario' | 'sello';
-type Avance = Partial<Record<'emitido'|'vinculada'|'firmasTraslado'|'enPlanta'|'pesado'|'corregido'|'validado'|'firmado'|'resguardado', boolean>>;
+type Avance = Partial<Record<'emitido'|'vinculada'|'declarado'|'firmasTraslado'|'enPlanta'|'pesado'|'corregido'|'validado'|'firmado'|'resguardado', boolean>>;
 export const trazosSimulacion: Record<Marca, number[][]> = {
   generador: [[60,98,92,35,105,28,120,90,140,55,170,96,195,53,230,81,278,42,300,76,330,47,362,70,420,39],[65,112,190,103,305,99,420,92]],
   operador: [[52,95,105,40,125,30,138,65,100,106,160,75,190,44,210,83,240,50,275,95,302,52,340,77,365,42,421,69],[90,114,250,104,414,106]],
@@ -41,7 +42,7 @@ export function documentoSimulacion(caso: Caso, indice:number) {
   const ejemplo=simulacion.ejemplo;
   const datos:Datos={
     Folio:avance.emitido?caso.folio:'',
-    Generador:caso.cliente, Residuo:caso.residuo,
+    Generador:caso.cliente, Residuo:'',
     'Peso previsto (kg)':String(caso.previsto),
     'Peso recibido (kg)':avance.pesado?String(caso.recibido):'',
     'Fecha de recepción':avance.enPlanta?ejemplo.fecha:'',
@@ -56,8 +57,13 @@ export function documentoSimulacion(caso: Caso, indice:number) {
     Ruta:avance.emitido?ejemplo.ruta:'',
     'Tipo de vehículo':avance.emitido?ejemplo.vehiculo:'',
   };
+  if (avance.declarado) {
+    const declaracion=declararResiduos(caso.residuos,{});
+    datos.Residuo=declaracion.nombre_residuo;
+    for(const [clave,valor] of Object.entries(declaracion.formato_ust)) datos[camposUST[clave]]=valor;
+  }
   const op=avance.firmasTraslado?firma('operador',caso.operador||'Operador de prueba','Operador'):undefined;
-  const gen=avance.firmasTraslado?firma('generador',ejemplo.responsable,'Generador'):undefined;
+  const gen=avance.firmasTraslado||caso.pasos[indice]==='declarar'?firma('generador',ejemplo.responsable,'Generador'):undefined;
   const dest=avance.firmado?firma('destinatario',ejemplo.receptor,'Responsable de recepción'):undefined;
   const sello=dest?mascara('sello'):undefined;
   const campos=camposDocumentoUST(datos,op,gen,dest);

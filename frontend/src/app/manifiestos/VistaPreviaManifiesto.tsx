@@ -6,10 +6,11 @@ import { API_URL, apiFetch } from '@/utils/api';
 
 type Hoja = { caso: Caso; datos: Simulacion; avance: Avance; paso: string };
 const cambios: Record<string, string[]> = {
-  solicitud: ['generador', 'residuo_1', 'cantidad_1'],
-  venta: ['generador', 'residuo_1', 'cantidad_1'],
+  solicitud: ['generador'],
+  venta: ['generador'],
   asignar: ['manifiesto', 'nombre_transportista', 'placas', 'transportista', 'vehiculo'],
-  traslado: ['firma_generador', 'firma_transportista', 'fecha_embarque'],
+  declarar: ['residuo_1', 'firma_generador'],
+  traslado: ['firma_transportista', 'fecha_embarque'],
   llegada: ['fecha_recepcion'],
   pesado: ['residuos_recibidos'],
   observacion: ['placas'],
@@ -114,7 +115,7 @@ export default function VistaPreviaManifiesto({ caso, datos, indice, ampliado, o
      const margen=parseFloat(getComputedStyle(visor).paddingLeft)*2;
      const ancho=visor.clientWidth-margen,alto=visor.clientHeight-margen;
      if(ancho<=0||alto<=0)return;
-     const base=Math.min(ancho, ampliado?1000:720);
+     const base=ampliado?Math.min(1000,Math.max(620,ancho)):Math.min(ancho,720);
      const tamanio=zoom===0?Math.min(ancho,alto*612/792):base*zoom/100;
      pagina.style.width=tamanio+'px';
      if(!externo&&!foco&&paso==='conciliar')return;
@@ -143,9 +144,9 @@ export default function VistaPreviaManifiesto({ caso, datos, indice, ampliado, o
   }
 
  if(!disponible)return <p role="status" className="rounded-lg border border-amber-800 bg-amber-950/50 p-3 text-xs text-amber-200">La vista PDF de esta etapa no está disponible. Cierra la simulación y vuelve a abrirla después de actualizar el sistema.</p>;
- return <section className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-950/60" aria-label="Vista del documento de prueba">
+ return <section className={"flex min-w-0 flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-950/60 "+(ampliado?'min-h-0 flex-1':'shrink-0 md:min-h-[300px] md:flex-1')} aria-label="Vista del documento de prueba">
    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-700 p-2 sm:p-3">
-     <h4 className="flex items-center gap-2 text-sm font-semibold"><FileText size={18} className="text-teal-300"/>{externo?'GKN · formato externo':'Manifiesto UST'}</h4>
+     <h4 className="flex items-center gap-2 text-sm font-semibold"><FileText size={18} className="text-teal-300"/>{ampliado && 'Simulación · '}{externo?'GKN · formato externo':'Manifiesto UST'}</h4>
      <div className="flex flex-wrap items-center gap-1">
        <span className="hidden text-[11px] text-slate-300 sm:inline">{zoom?zoom+'%':'Página completa'}</span>
        <button type="button" aria-label="Alejar" title="Alejar" className={herramienta} disabled={zoom<=50} onClick={()=>ajustar(zoom-25)}><ZoomOut size={16}/></button>
@@ -156,8 +157,8 @@ export default function VistaPreviaManifiesto({ caso, datos, indice, ampliado, o
      </div>
    </div>
    {error&&<p role="alert" className="p-2 text-xs text-amber-200">{error}</p>}
-   <div className="flex flex-wrap justify-between gap-2 px-3 py-2 text-xs text-slate-300"><span>{indice+1}/{caso.pasos.length} · {evento.titulo}</span><span className="font-mono text-teal-200">{avance.emitido?caso.folio:'Folio pendiente'} · {avance.vinculada?caso.orden:'Sin OV'}</span></div>
-   <div ref={marco} tabIndex={0} role="region" aria-label="Hoja del manifiesto" className={"min-w-0 overflow-auto bg-slate-800/50 p-2 sm:p-3 "+(ampliado?'h-[min(70dvh,850px)]':'h-[min(60dvh,700px)]')}>
+   <div className="flex flex-wrap justify-between gap-2 px-3 py-2 text-xs text-slate-300"><span aria-live="polite">{indice+1}/{caso.pasos.length} · {evento.titulo}{ampliado && ' · ' + evento.area}</span><span className="font-mono text-teal-200">{avance.emitido?caso.folio:'Folio pendiente'} · {avance.vinculada?caso.orden:'Sin OV'}</span></div>
+   <div ref={marco} tabIndex={0} role="region" aria-label="Hoja del manifiesto" className={"min-w-0 overflow-auto bg-slate-800/50 p-2 sm:p-3 "+(ampliado?'min-h-0 flex-1':'h-[min(60dvh,700px)] md:h-auto md:min-h-0 md:flex-1')}>
      <svg ref={hoja} viewBox="0 0 612 792" role="img" aria-label={externo?'Ficha ilustrativa de GKN':'Vista PDF de '+caso.folio+' en el paso '+(indice+1)} className="mx-auto block h-auto max-w-none shrink-0 bg-white text-slate-900 shadow-lg" fontFamily="Arial, sans-serif" xmlns="http://www.w3.org/2000/svg">
        {externo?<RegistroExterno {...{caso,datos,avance,paso}}/>:<DocumentoUST {...{datos,caso,indice}}/>}
      </svg>

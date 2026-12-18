@@ -11,7 +11,7 @@ const { config: tsconfig } = ts.readConfigFile(
 const paths = tsconfig?.compilerOptions?.paths ?? {};
 
 const config: Config = {
-  moduleFileExtensions: ['js', 'json', 'ts'],
+  moduleFileExtensions: ['js', 'ts', 'json'],
   rootDir: '.',
   testRegex: '.*\\.spec\\.ts$',
   transform: {

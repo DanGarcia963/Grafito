@@ -8,10 +8,11 @@ import { EventsGateway } from './events.gateway';
 import { camposUST, pdfRecoleccion, type Firma, type Datos } from './recoleccion.pdf';
 import { DESTINO_UST, FORMATO_FIJO_UST } from './manifiestos.emision';
 import { manifiestoVigente } from './manifiestos.logic';
+import { declararResiduos } from './manifiestos.residuos';
 
 type R = {usuario:Usuario};
 type Viaje = manifiestos & {operador:{nombre:string}|null};
-type Registro = {manifiesto_id:number;operador_id:number;version:string;datos:Datos;operador:Firma|null;generador:Firma|null;confirmado:Date|null};
+type Registro = {manifiesto_id:number;operador_id:number;version:string;datos:Datos;operador:Firma|null;generador:(Firma & {versionOrigen?:string})|null;confirmado:Date|null};
 const sha=(v:string|Buffer)=>createHash('sha256').update(v).digest('hex');
 // Los pedidos anteriores al cambio también deben mostrar los valores fijos.
 // Desde la primera firma se usa exclusivamente la copia guardada del viaje.
@@ -59,7 +60,11 @@ export class OperadorController {
   const u=req.usuario,c=await this.cuenta(u);
   const viajes=await this.db.manifiestos.findMany({where:{operador_id:u.personaId,estado:{in:['RECOLECCION','EN_TRANSITO']},es_gkn:false},include,orderBy:{id:'desc'}});
   const firmas=await this.db.$queryRaw<Registro[]>`select r.manifiesto_id,r.version,r.operador,r.generador,r.confirmado from manifiesto_recolecciones r join manifiestos m on m.id=r.manifiesto_id where r.operador_id=${u.personaId} and m.operador_id=r.operador_id and not m.es_gkn and m.estado in ('RECOLECCION','EN_TRANSITO')`;
-  return {...c,viajes:viajes.map(m=>{
+  // El dispositivo conserva solo nombres para el selector sin conexión.
+  const productos=viajes.some(v=>v.estado==='RECOLECCION') ? await this.db.productos_materiales.findMany({
+   select:{nombre_Producto:true},orderBy:{nombre_Producto:'asc'},distinct:['nombre_Producto'],
+  }) : [];
+  return {...c,productos:productos.map(p=>p.nombre_Producto),viajes:viajes.map(m=>{
    const r=firmas.find(x=>x.manifiesto_id===m.id);
    const f=ficha(borradorUST(m,!!r));
    return {...f,operador:r?.operador,generador:r?.generador,conflicto:!!r&&r.version!==f.version};
@@ -102,9 +107,30 @@ export class OperadorController {
    if(!m)throw new NotFoundException('Viaje no asignado.');
    const [prev]=await tx.$queryRaw<Registro[]>`select manifiesto_id,operador_id,version,operador,generador,confirmado from manifiesto_recolecciones where manifiesto_id=${id}`;
    const borrador=borradorUST(m,!!prev);
-   const f=ficha(borrador);
-   if(prev?.confirmado&&prev.version===b.version&&prev.operador_id===u.personaId&&b.confirmar===true)return;
-   if(m.estado!=='RECOLECCION'||b.version!==f.version||(prev&&prev.version!==f.version))throw new ConflictException('Cambió la asignación o el documento. Consulta a Logística.');
+   const base=ficha(borrador);
+   if(prev && (prev.operador_id!==u.personaId || prev.version!==base.version))
+    throw new ConflictException('Cambió la asignación o el documento. Consulta a Logística.');
+   if(b.residuos!==undefined && !b.generador)
+    throw new BadRequestException('Solo el generador puede declarar residuos al firmar.');
+   const declaracion=b.residuos===undefined?null:declararResiduos(b.residuos,borrador.formato_ust as Datos);
+   const f=declaracion?ficha({...borrador,...declaracion}):base;
+   // Si se perdió la respuesta al sincronizar, aceptar solo el mismo documento y firma.
+   const reenvio=!!(prev?.generador && declaracion && prev.generador.versionOrigen &&
+    b.version===prev.generador.versionOrigen && prev.version===f.version &&
+    prev.generador.fecha===b.generador.fecha && prev.generador.imagen===b.generador.imagen);
+   if((b.version!==base.version && !reenvio) || (prev && declaracion && !reenvio))
+    throw new ConflictException('El documento ya cambió o fue firmado. Sincroniza antes de continuar.');
+   if(prev?.confirmado&&b.confirmar===true)return;
+   if(m.estado!=='RECOLECCION')throw new ConflictException('El viaje ya no está en Recolección.');
+   // Los viajes de la versión anterior pueden tener una firma o una captura pendiente en el dispositivo.
+   if(!prev && !declaracion && !m.nombre_residuo)
+    throw new BadRequestException('El generador debe registrar los residuos y firmar antes que el operador.');
+   if(!prev && declaracion && declaracion.nombre_residuo!==m.nombre_residuo){
+    const producto=await tx.productos_materiales.findFirst({
+     where:{nombre_Producto:declaracion.nombre_residuo},select:{id_Produc_Mater:true},
+    });
+    if(!producto)throw new BadRequestException('Selecciona el primer residuo del catálogo vigente.');
+   }
    const firmas={operador:prev?.operador||null,generador:prev?.generador||null};
    const nuevas:string[]=[];
    for(const rol of ['operador','generador'] as const){
@@ -117,7 +143,8 @@ export class OperadorController {
      continue;
     }
     if(v.metodo==='PERFIL'&&(rol!=='operador'||imagen!==c.firma))throw new ConflictException('La firma guardada cambió.');
-    firmas[rol]={nombre,cargo,imagen,metodo:v.metodo,fecha:new Date(v.fecha).toISOString(),recibido:new Date().toISOString()};
+    firmas[rol]={nombre,cargo,imagen,metodo:v.metodo,fecha:new Date(v.fecha).toISOString(),recibido:new Date().toISOString(),
+     ...(rol==='generador' && declaracion ? {versionOrigen:base.version} : {})};
     nuevas.push(rol);
    }
    const {operador,generador}=firmas,fin=b.confirmar===true;
@@ -130,10 +157,11 @@ export class OperadorController {
     on conflict(manifiesto_id) do update set operador=excluded.operador,generador=excluded.generador,confirmado=excluded.confirmado,pdf=excluded.pdf,huella=excluded.huella`;
    const siguiente=f.rectificacion?'VERIFICAR_DATOS':'EN_TRANSITO';
    if(fin||!prev)await tx.manifiestos.update({where:{id},data:{
-    ...(!prev ? { ...DESTINO_UST, formato_ust:borrador.formato_ust as Datos } : {}),
+    ...(!prev ? { ...DESTINO_UST, formato_ust:borrador.formato_ust as Datos, ...declaracion } : {}),
     ...(fin ? { estado:siguiente } : {}),
    }});
-   if(fin||nuevas.length)await tx.manifiesto_eventos.create({data:{manifiesto_id:id,estado_anterior:m.estado,estado_nuevo:fin?siguiente:m.estado,accion:fin?'RECOLECCION_CONFIRMADA':'FIRMA_RECOLECCION',actor_persona_id:u.personaId,actor_usuario:u.usuario,datos:{version:f.version,nuevas,huella}}});
+   if(fin||nuevas.length)await tx.manifiesto_eventos.create({data:{manifiesto_id:id,estado_anterior:m.estado,estado_nuevo:fin?siguiente:m.estado,accion:fin?'RECOLECCION_CONFIRMADA':'FIRMA_RECOLECCION',actor_persona_id:u.personaId,actor_usuario:u.usuario,datos:{version:f.version,nuevas,huella,
+    ...(!prev && declaracion?{residuos_declarados:b.residuos.length}:{})}}});
   });
   this.eventos.notificar('MANIFIESTO_ACTUALIZADO',{id});
   return {ok:true};

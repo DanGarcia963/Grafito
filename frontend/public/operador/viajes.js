@@ -28,15 +28,21 @@ async function call(path='',body,blob=false){
 }
 function el(parent,tag,t='',cls=''){const n=document.createElement(tag);n.textContent=t;n.className=cls;parent.append(n);return n}
 function button(p,t,fn,cls=''){const b=el(p,'button',t,cls);b.onclick=async()=>{try{await fn()}catch(e){status(e.message)}};return b}
-function details(p,v){
- button(p,'Abrir formato UST · PDF',async()=>{
-  const blob=await window.vistaUST(v,state.queue[v.id]||{});
-  const url=URL.createObjectURL(blob),a=document.createElement('a');
-  a.target='_blank';a.rel='noopener';a.href=url;a.click();setTimeout(()=>URL.revokeObjectURL(url),120000);
- });
-
+function conResiduos(v,filas){
+ return {...v,datos:window.residuosUST.aplicar(v.datos,filas)};
+}
+async function verPDF(v){
+ const blob=await window.vistaUST(v,state.queue[v.id]||{});
+ const url=URL.createObjectURL(blob),a=document.createElement('a');
+ a.target='_blank';a.rel='noopener';a.href=url;a.click();setTimeout(()=>URL.revokeObjectURL(url),120000);
+}
+function details(p,v,captura=false){
+ if(!captura)button(p,'Abrir formato UST · PDF',()=>verPDF(v));
  const dl=el(p,'dl');
- for(const [k,val] of Object.entries(v.datos)){el(dl,'dt',k);el(dl,'dd',val||'Pendiente')}
+ for(const [k,val] of Object.entries(v.datos)){
+  if(window.residuosUST.esResiduo(k)&&(captura||!val))continue;
+  el(dl,'dt',k);el(dl,'dd',val||'Pendiente');
+ }
 }
 function paint(canvas,encoded){
  const c=canvas.getContext('2d'),im=c.createImageData(480,144),s=atob(encoded);
@@ -68,14 +74,28 @@ $('png').onchange=async e=>{
 };
 $('limpiar').onclick=clear;
 $('usar').onclick=()=>{if(role==='operador'&&state.firma){clear();paint(pad,state.firma);method='PERFIL'}};
-$('cerrar').onclick=()=>$('panel').close();
-$('panel').onclose=()=>{clear();active=null;role=null;$('documento').replaceChildren();$('responsable').value=$('cargo').value=''};
+$('cerrarArriba').onclick=$('cerrar').onclick=()=>$('panel').close();
+$('panel').onclose=()=>{clear();active=null;role=null;$('documento').replaceChildren();$('renglones').replaceChildren();$('catalogo').replaceChildren();$('responsable').value=$('cargo').value=''};
+$('vistaResiduos').onclick=async()=>{
+ try{
+  $('msg').textContent='';
+  await verPDF(conResiduos(active,window.residuosUST.leer()));
+ }catch(e){$('msg').textContent=e.message}
+};
 function open(v,r){
  if(!ready||busy)return status('Espera a que termine la sincronización.');
  check();active=v;role=r;clear();$('msg').textContent='';
  const profile=r==='perfil',gen=r==='generador';
  $('titulo').textContent=profile?'Mi firma personal':gen?'Firma del generador':'Firma del operador · '+state.nombre;
- $('persona').hidden=!gen;$('documento').replaceChildren();if(v)details($('documento'),v);
+ const captura=gen&&!v.operador&&!state.queue[v.id]?.operador;
+ $('viajeActual').textContent=v?[v.datos.Folio,v.datos.Generador].filter(Boolean).join(' · '):'';
+ $('persona').hidden=!gen;$('documento').replaceChildren();$('residuos').hidden=!captura;
+ if(captura){
+  const datos=el($('documento'),'details');
+  el(datos,'summary','Revisar datos del viaje');
+  details(datos,v,true);
+  window.residuosUST.abrir(v.datos,state.productos||[],()=>{clear();$('msg').textContent=''});
+ }else if(v)details($('documento'),v);
  $('usar').hidden=r!=='operador'||!state.firma;$('borrar').hidden=!profile||!state.firma;
  $('declaracion').textContent=profile?'Dibuja o importa tu firma para usarla con confirmación individual.':gen?'Entrego los residuos descritos al transportista.':'Recibo los residuos descritos para su transporte.';
  $('consentimiento').textContent=profile?'Guardar mi firma personal en el perfil.':'He revisado estos datos y autorizo mi firma en este documento.';
@@ -93,6 +113,7 @@ $('guardar').onclick=async()=>{
  if(busy)return;
  const profile=role==='perfil',gen=role==='generador';
  try{
+  const residuos=gen&&!$('residuos').hidden?window.residuosUST.leer():undefined;
   const nombre=gen?$('responsable').value.trim():state.nombre,cargo=gen?$('cargo').value.trim():'Operador';
   if(!nombre||!cargo||!$('acepto').checked)throw Error('Completa los datos y confirma tu aceptación.');
   const imagen=mask();
@@ -102,7 +123,7 @@ $('guardar').onclick=async()=>{
   }else{
    const other=gen?'operador':'generador';
    if((state.queue[active.id]?.[other]||active[other])?.imagen===imagen)throw Error('Cada participante debe firmar por separado.');
-   await enqueue(active,{[role]:{nombre,cargo,metodo:method,imagen,acepto:true,fecha:new Date().toISOString()}});
+   await enqueue(active,{...(residuos?{residuos}:{}),[role]:{nombre,cargo,metodo:method,imagen,acepto:true,fecha:new Date().toISOString()}});
   }
   $('panel').close();busy=false;await sync();
  }catch(e){$('msg').textContent=e.message;busy=false}
@@ -112,10 +133,14 @@ function render(){
  $('nombre').textContent=state.nombre||session.usuario;
  const list=$('lista');list.replaceChildren();
  if(!state.viajes.length)el(list,'section','Sin viajes asignados en este dispositivo.');
- for(const v of state.viajes){
-  const p=el(list,'section'),q=state.queue[v.id]||{},done=v.estado==='EN_TRANSITO';
+ for(const viaje of state.viajes){
+  const p=el(list,'section'),q=state.queue[viaje.id]||{},done=viaje.estado==='EN_TRANSITO';
+  const v=conResiduos(viaje,q.version===viaje.version?q.residuos:null);
   el(p,'small',(done?'EN TRÁNSITO':v.rectificacion?'RECTIFICACIÓN · SIN NUEVO VIAJE':'RECOLECCIÓN')+'   /   '+(v.datos.Folio||'#'+v.id));
-  el(p,'h2',v.datos.Generador||'Generador pendiente');el(p,'p',v.datos.Residuo+' · '+(v.datos['Peso previsto (kg)']||'—')+' kg');
+  el(p,'h2',v.datos.Generador||'Generador pendiente');
+  const nombres=[v.datos.Residuo,v.datos['Residuo 2 y CRETIB'],v.datos['Residuo 3 y CRETIB']].filter(Boolean);
+  el(p,'p',nombres.length?nombres.join(' / '):'Residuos pendientes de declaración');
+  if(v.datos['Peso previsto (kg)'])el(p,'small','Peso previsto · '+v.datos['Peso previsto (kg)']+' kg');
   const d=el(p,'details');el(d,'summary','Ver manifiesto');details(d,v);
   const mismatch=v.conflicto||q.version&&q.version!==v.version;
   if(mismatch){el(p,'p','Cambió el documento. Contacta a Logística.','tag');continue}
@@ -126,7 +151,13 @@ function render(){
     el(row,'span',q[r]?'Guardada en dispositivo':'Registrada','tag '+(q[r]?'':'ok'));
     el(d,'small',sig.nombre+' · '+new Date(sig.fecha).toLocaleString('es-MX'));
     const c=document.createElement('canvas');c.width=480;c.height=144;paint(c,sig.imagen);el(d,'img').src=c.toDataURL();
-   }else if(!done)button(row,'Firmar',()=>open(v,r));
+   }else if(!done){
+    if(r==='operador'&&!q.generador&&!v.generador)el(row,'small','En espera del generador');
+    else if(r==='generador'&&!v.operador&&!q.operador){
+     if(!state.productos?.length&&!v.datos.Residuo)el(row,'small','Sincroniza para cargar el catálogo de residuos.');
+     else button(row,'Capturar residuos y firmar',()=>open(v,r));
+    }else button(row,'Firmar',()=>open(v,r));
+   }
   }
   if(!done){
    const b=button(p,q.confirmar?'Confirmación pendiente de sincronización':v.rectificacion?'Confirmar rectificación':'Confirmar recolección',async()=>{
@@ -134,7 +165,7 @@ function render(){
     busy=true;try{await enqueue(v,{confirmar:true})}finally{busy=false}await sync();
    },'go');b.disabled=q.confirmar||!roles.every(r=>q[r]||v[r]);
   }
-  if(!state.queue[v.id]&&navigator.onLine)button(d,'Descargar PDF del servidor',async()=>{
+ if(!state.queue[v.id]&&navigator.onLine)button(d,'Descargar PDF del servidor',async()=>{
    const blob=await call('/'+v.id+'/pdf',null,true),a=document.createElement('a');
    a.href=URL.createObjectURL(blob);a.download='Recoleccion-'+v.id+'.pdf';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
   });
