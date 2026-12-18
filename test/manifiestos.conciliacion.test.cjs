@@ -139,4 +139,31 @@ test('conciliación de manifiestos en PostgreSQL en memoria', async t => {
     assert.equal(ficha(antes).version, ficha(despues).version);
     assert.deepEqual(despues, { ...antes, actualizado_en: despues.actualizado_en, orden_venta_id: orden.id });
   });
+
+  await t.test('folio manual en registro completo y asignación, con la misma serie automática', async () => {
+    const registrar = folio => service.crearCompleto({
+      ...completo, folio_automatico: 'false', no_Manifiesto: folio,
+    }, {}, user);
+    for (const folio of [undefined, '', '000KIM', '9KIM', '010GKN', '1000KIM'])
+      await assert.rejects(registrar(folio), { status: 400 });
+    const primero = await registrar(' 025kim ');
+    assert.equal(primero.data.no_Manifiesto, '025KIM');
+    const { data: pedido } = await service.crear(solicitud, user);
+    const asignar = folio => service.asignar(pedido.id, {
+      ...completo, folio_automatico: false, no_Manifiesto: folio,
+    }, user);
+    await assert.rejects(asignar('025KIM'), { status: 409 });
+    assert.equal((await asignar('020KIM')).data.no_Manifiesto, '020KIM');
+    await assert.rejects(registrar('020kim'), { status: 409 });
+    const automatico = await service.crearCompleto({
+      ...completo, folio_automatico: 'true', no_Manifiesto: '050KIM',
+    }, {}, user);
+    assert.equal(automatico.data.no_Manifiesto, '026KIM');
+    const otro = (await service.crear(solicitud, user)).data;
+    await db.manifiestos.update({where:{id:otro.id},data:{no_Manifiesto:'030KIM'}});
+    await assert.rejects(service.asignar(otro.id, {
+      ...completo, folio_automatico:'false', no_Manifiesto:'031KIM',
+    },user),{status:409});
+    assert.equal((await service.asignar(otro.id,completo,user)).data.no_Manifiesto,'030KIM');
+  });
 });

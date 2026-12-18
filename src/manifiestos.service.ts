@@ -2,7 +2,7 @@ import { ficha, trazo } from './operador.controller';
 import { esCampoResiduo } from './manifiestos.residuos';
 import { createHash, randomUUID } from 'node:crypto';
 import { camposUST, pdfRecoleccion, type Datos, type Firma } from './recoleccion.pdf';
-import { DATOS_FIJOS_UST, DESTINO_UST, FORMATO_FIJO_UST, siguienteFolio, siglasGeneradora } from './manifiestos.emision';
+import { DATOS_FIJOS_UST, DESTINO_UST, FORMATO_FIJO_UST, asignarFolio, siguienteFolio, siglasGeneradora } from './manifiestos.emision';
 type RegistroUST={operador:Firma;generador:Firma;pdf:Uint8Array;huella:string;version:string;datos:Datos};
 function formatoUST(body:Record<string,unknown>, previo:Prisma.JsonValue={}, admitirResiduos=true):Datos {
  const d: Datos = { ...((previo || {}) as Datos), ...FORMATO_FIJO_UST };
@@ -757,7 +757,7 @@ export class ManifiestosService {
       if (esperado && !pesoEnRango(esperado, pesoLlegada))
         throw new BadRequestException('El peso de llegada difiere más de 500 kg del peso del pedido. Usa el flujo de pesaje para revisarlo.');
 
-      const numero = existente?.no_Manifiesto ?? await siguienteFolio(tx, values.razon_social_generadora);
+      const numero = await asignarFolio(tx, values.razon_social_generadora, existente?.no_Manifiesto, body);
       const data: Prisma.manifiestosUncheckedCreateInput = {
         formato_ust: formatoUST(body),
         fecha_Expedicion: fecha,
@@ -790,6 +790,7 @@ export class ManifiestosService {
         : await tx.manifiestos.create({ data });
       await this.auditar(tx, created, existente?.estado ?? null, 'REGISTRO_COMPLETO_POR_SHYMA', user, {
         no_Manifiesto: numero,
+        modo_folio: existente?.no_Manifiesto ? 'CONSERVADO' : String(body.folio_automatico) === 'false' ? 'MANUAL' : 'AUTOMATICO',
         orden_venta_id: orden?.id ?? null,
         destino,
         documento_manifiesto: Boolean(documento),
@@ -817,7 +818,7 @@ export class ManifiestosService {
       values.nombre_residuo = current.nombre_residuo;
       await this.validarOperador(tx, operadorId);
       values.razon_social_generadora ??= current.razon_social_generadora;
-      const numero = current.no_Manifiesto ?? await siguienteFolio(tx, values.razon_social_generadora);
+      const numero = await asignarFolio(tx, values.razon_social_generadora, current.no_Manifiesto, body);
       const updated = await tx.manifiestos.update({
         where: { id },
         data: {
@@ -830,7 +831,10 @@ export class ManifiestosService {
           motivo_correccion: null,
         },
       });
-      await this.auditar(tx, updated, current.estado, 'NUMERO_ASIGNADO', user, { no_Manifiesto: numero });
+      await this.auditar(tx, updated, current.estado, 'NUMERO_ASIGNADO', user, {
+        no_Manifiesto: numero,
+        modo_folio: current.no_Manifiesto ? 'CONSERVADO' : String(body.folio_automatico) === 'false' ? 'MANUAL' : 'AUTOMATICO',
+      });
       return updated;
     });
     this.notificar(id);

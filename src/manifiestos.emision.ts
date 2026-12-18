@@ -22,13 +22,42 @@ export function siglasGeneradora(razonSocial: string | null | undefined) {
   return siglas;
 }
 
+async function bloquearSerie(tx: Prisma.TransactionClient, siglas: string) {
+  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${'manifiesto:' + siglas}))::text`;
+}
+
+export async function asignarFolio(
+  tx: Prisma.TransactionClient, razon: string | null | undefined,
+  previo: string | null | undefined, body: Record<string, unknown>,
+) {
+  const modo = body.folio_automatico;
+  if (modo === undefined || modo === true || modo === 'true')
+    return previo ?? siguienteFolio(tx, razon);
+  if (modo !== false && modo !== 'false')
+    throw new BadRequestException('Selecciona el modo de asignación del folio.');
+  const siglas = siglasGeneradora(razon);
+  const folio = typeof body.no_Manifiesto === 'string' ? body.no_Manifiesto.trim().toUpperCase() : '';
+  if (!/^(?!000)[0-9]{3}[A-Z]{3}$/.test(folio) || !folio.endsWith(siglas))
+    throw new BadRequestException(`Escribe un folio entre 001${siglas} y 999${siglas}.`);
+  if (previo) {
+    if (previo.trim().toUpperCase() === folio) return previo;
+    throw new ConflictException(`Este pedido ya tiene el folio ${previo}. Se debe conservar.`);
+  }
+  await bloquearSerie(tx, siglas);
+  const [duplicado] = await tx.$queryRaw<{ ocupado: number }[]>`
+    SELECT 1 AS ocupado FROM manifiestos WHERE upper(btrim("no_Manifiesto")) = ${folio} LIMIT 1
+  `;
+  if (duplicado) throw new ConflictException(`El folio ${folio} ya está registrado. Elige otro o activa la numeración automática.`);
+  return folio;
+}
+
 /** Se llama en la transacción que guarda el manifiesto y su evento. */
 export async function siguienteFolio(tx: Prisma.TransactionClient, razonSocial: string | null | undefined) {
   const siglas = siglasGeneradora(razonSocial);
   // El folio completo es único, incluso si dos empresas coinciden en sus siglas.
   // Leer el último en otra sentencia, después de obtener el bloqueo, permite
   // ver el número que haya confirmado una solicitud simultánea.
-  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${'manifiesto:' + siglas}))::text`;
+  await bloquearSerie(tx, siglas);
   const [serie] = await tx.$queryRaw<{ ultimo: number }[]>`
     SELECT coalesce(max(left(btrim("no_Manifiesto"), 3)::int), 0) AS ultimo
     FROM manifiestos
