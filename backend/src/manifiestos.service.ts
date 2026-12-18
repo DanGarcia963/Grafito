@@ -2,7 +2,7 @@ import { ficha, trazo } from './operador.controller';
 import { esCampoResiduo } from './manifiestos.residuos';
 import { createHash, randomUUID } from 'node:crypto';
 import { camposUST, pdfRecoleccion, type Datos, type Firma } from './recoleccion.pdf';
-import { DATOS_FIJOS_UST, DESTINO_UST, FORMATO_FIJO_UST, asignarFolio, siguienteFolio, siglasGeneradora } from './manifiestos.emision';
+import { DATOS_FIJOS_UST, DESTINO_UST, FORMATO_FIJO_UST, asignarFolio, consultarFolio, siglasGeneradora } from './manifiestos.emision';
 type RegistroUST={operador:Firma;generador:Firma;pdf:Uint8Array;huella:string;version:string;datos:Datos};
 function formatoUST(body:Record<string,unknown>, previo:Prisma.JsonValue={}, admitirResiduos=true):Datos {
  const d: Datos = { ...((previo || {}) as Datos), ...FORMATO_FIJO_UST };
@@ -530,7 +530,7 @@ export class ManifiestosService {
       where: { id, ...manifiestoVigente },
       select: {
         id: true, estado: true, cliente_id: true, orden_venta_id: true, actualizado_en: true,
-        numero_compra: true, peso_pedido: true, peso_llegada: true,
+        numero_compra: true, peso_pedido: true, peso_llegada: true, formato_ust: true,
       },
     });
     if (!m) throw new NotFoundException('Manifiesto no encontrado.');
@@ -601,7 +601,8 @@ export class ManifiestosService {
       const esperado = pesoEsperado(m.peso_pedido, orden);
       if (esperado && m.estado !== 'PESAJE' && m.peso_llegada != null && !pesoEnRango(esperado, m.peso_llegada))
         throw new BadRequestException('El peso de llegada queda fuera de la tolerancia de ±500 kg. Revisa la OV.');
-      const posterior = m.estado === 'CONTADURIA' || m.estado === 'RESGUARDO';
+      const posterior = m.estado === 'CONTADURIA' || m.estado === 'RESGUARDO' ||
+        (m.formato_ust as Datos)?.destino_firmas === 'CONTADURIA';
       if (posterior && !m.numero_compra && !orden.orden_cliente)
         throw new BadRequestException('Falta el número de compra de la venta para conciliar esta OV.');
       const origen = posterior && orden.tipo_venta === 'SERVICIO_REGENERACION'
@@ -668,12 +669,11 @@ export class ManifiestosService {
       }
       const existente = orden ? await this.pedidoDeOrden(tx, orden.id) : null;
       const generadora = values.razon_social_generadora ?? orden?.cliente.nombre ?? (esGkn ? 'GKN' : null);
-      // GKN pasa directo a Recolección. Los demás pedidos se numeran al asignar operador.
-      const numero = existente?.no_Manifiesto ?? (esGkn ? await siguienteFolio(tx, generadora) : null);
+      const numero = existente?.no_Manifiesto ?? null;
       const data: Prisma.manifiestosUncheckedCreateInput = {
         ...DATOS_FIJOS_UST,
         no_Manifiesto: numero,
-        estado: esGkn ? 'RECOLECCION' : 'PEDIDO',
+        estado: 'PEDIDO',
         es_gkn: esGkn,
         ...(orden ? { orden_venta_id: orden.id, cliente_id: orden.persona_id } : {}),
         ...(!orden && clienteId ? { cliente_id: clienteId } : {}),
@@ -687,7 +687,7 @@ export class ManifiestosService {
       const created = existente
         ? await tx.manifiestos.update({ where: { id: existente.id }, data })
         : await tx.manifiestos.create({ data });
-      const accion = esGkn ? 'CREADO_PARA_RECOLECCION' : orden ? 'PEDIDO_ACTUALIZADO' : 'PEDIDO_SIN_OV';
+      const accion = orden ? 'PEDIDO_ACTUALIZADO' : 'PEDIDO_SIN_OV';
       await this.auditar(tx, created, existente?.estado ?? null, accion, user, {
         es_gkn: esGkn,
         no_Manifiesto: numero,
@@ -697,7 +697,7 @@ export class ManifiestosService {
     });
     this.notificar(item.id);
     return { success: true, data: item, mensaje: item.no_Manifiesto
-      ? `Manifiesto ${item.no_Manifiesto} enviado a Recolección.`
+      ? `Manifiesto ${item.no_Manifiesto} conservado en Pedido.`
       : 'Pedido guardado. El folio se asignará cuando Logística lo envíe a Recolección.' };
   }
 
@@ -805,6 +805,12 @@ export class ManifiestosService {
       RESGUARDO: 'Manifiesto enviado directamente a Resguardo. Falta confirmar el PDF final.',
     };
     return { success: true, data: item, mensaje: `Folio ${item.no_Manifiesto}. ${mensajes[destino]}` };
+  }
+
+  async proximoFolio(siglas: string) {
+    if (typeof siglas !== 'string' || !/^[A-Z]{3}$/.test(siglas))
+      throw new BadRequestException('Se requieren tres letras de la empresa generadora.');
+    return { success: true, folio: await consultarFolio(this.prisma, siglas) };
   }
 
   async asignar(id: number, body: Record<string, unknown>, user: Usuario) {
@@ -983,7 +989,7 @@ export class ManifiestosService {
         );
       if (current.orden_venta_id && !current.numero_compra && !orden?.orden_cliente)
         faltantes.push('Número de compra de la venta: falta capturar el dato.');
-      const next = faltantes.length ? 'CORRECCION_DATOS' : 'CONTADURIA';
+      const next = 'CORRECCION_DATOS';
       const updated = await tx.manifiestos.update({
         where: { id },
         data: {
@@ -1009,19 +1015,21 @@ export class ManifiestosService {
       faltantes: result.faltantes,
       mensaje: result.faltantes.length
         ? 'Se encontraron datos pendientes; el manifiesto pasó a Corrección de datos.'
-        : 'Checklist validado; el manifiesto pasó a Contaduría.',
+        : 'Checklist validado. Logística revisará el manifiesto en Corrección de datos.',
     };
   }
 
   async corregir(id: number, body: Record<string, unknown>, user: Usuario) {
     const values = this.datos(body);
-    const destino = String(body.destino ?? 'VERIFICAR_DATOS');
+    const destino = String(body.destino ?? 'CONTADURIA');
     if (!['VERIFICAR_DATOS', 'CONTADURIA'].includes(destino))
       throw new BadRequestException('El destino debe ser validación SHyMA o Contaduría.');
     const item = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM manifiestos WHERE id = ${id} FOR UPDATE`;
       const current = await this.obtener(tx, id);
       this.exigirEstado(current, 'CORRECCION_DATOS');
+      if ((current.formato_ust as Datos)?.destino_firmas)
+        throw new ConflictException('Faltan las firmas del generador y del operador para terminar la corrección.');
       const [registro]=await tx.$queryRaw<RegistroUST[]>`select * from manifiesto_recolecciones where manifiesto_id=${id} and confirmado is not null`;
       values.nombre_residuo = registro ? current.nombre_residuo : await this.nombreResiduo(tx, body, current.nombre_residuo);
       const esGkn = Object.hasOwn(body, 'es_gkn')
@@ -1052,18 +1060,13 @@ export class ManifiestosService {
       if (faltantes.length)
         throw new BadRequestException(`Completa los datos antes de enviar el manifiesto: ${faltantes.join(', ')}.`);
 
+      let requiereFirmas = false;
       if(registro){
         if(esGkn!==current.es_gkn) throw new BadRequestException('Un traslado firmado no puede reclasificarse como externo.');
         const operador=await tx.personas.findUnique({where:{id_Persona:current.operador_id!},select:{nombre:true}});
-        if(body.revisar_residuos==='on' || body.revisar_residuos===true || ficha({...merged,operador}).version!==registro.version){
-          const [archivo]=await tx.$queryRaw<{id:number}[]>`insert into manifiesto_versiones_ust(manifiesto_id,motivo,pdf,huella,version,evidencia)
-           select manifiesto_id,'Corrección de datos firmados',pdf,huella,version,jsonb_build_object('operador',operador,'generador',generador,'datos',datos) from manifiesto_recolecciones where manifiesto_id=${id} returning id`;
-          await tx.$executeRaw`delete from manifiesto_recolecciones where manifiesto_id=${id}`;
-          const actualizado=await tx.manifiestos.update({where:{id},data:{...values,formato_ust:{...formato_ust,revision:randomUUID()},estado:'RECOLECCION',checklist:Prisma.DbNull,motivo_correccion:'Rectificación documental. Volver a firmar sin repetir el viaje.'}});
-          await this.auditar(tx,actualizado,current.estado,'RECTIFICACION_REQUIERE_FIRMAS',user,{archivo:archivo.id});
-          return actualizado;
-        }
+        requiereFirmas = body.revisar_residuos==='on' || body.revisar_residuos===true || ficha({...merged,operador}).version!==registro.version;
       }
+      let checklistCorregido: ChecklistManifiesto | undefined;
       if (destino === 'CONTADURIA') {
         const checklistActual = current.checklist && typeof current.checklist === 'object' && !Array.isArray(current.checklist)
           ? current.checklist as ChecklistManifiesto
@@ -1099,7 +1102,7 @@ export class ManifiestosService {
             : 'La OV no tiene recepción de materia prima documentada por vínculo directo ni por consumos reales de LP con PT asignado.');
         if (!dentroDelRango)
           pendientes.push('El peso de llegada debe estar dentro de ±500 kg del peso pedido.');
-        const checklistCorregido: ChecklistManifiesto = {
+        checklistCorregido = {
           ...checklistActual,
           razonSocial: Boolean(merged.razon_social_generadora),
           nombreResiduo: Boolean(merged.nombre_residuo),
@@ -1128,6 +1131,26 @@ export class ManifiestosService {
         if (pendientes.length)
           throw new BadRequestException(`No se puede enviar a Contaduría hasta que SHyMA valide: ${pendientes.join('; ')}.`);
 
+      }
+      if (requiereFirmas) {
+        const [archivo] = await tx.$queryRaw<{id:number}[]>`insert into manifiesto_versiones_ust(manifiesto_id,motivo,pdf,huella,version,evidencia)
+          select manifiesto_id,'Corrección de datos firmados',pdf,huella,version,jsonb_build_object('operador',operador,'generador',generador,'datos',datos)
+          from manifiesto_recolecciones where manifiesto_id=${id} returning id`;
+        await tx.$executeRaw`delete from manifiesto_recolecciones where manifiesto_id=${id}`;
+        const actualizado = await tx.manifiestos.update({
+          where: { id },
+          data: {
+            ...values,
+            formato_ust: { ...formato_ust, revision: randomUUID(), destino_firmas: destino },
+            estado: 'CORRECCION_DATOS',
+            checklist: checklistCorregido ?? Prisma.DbNull,
+            motivo_correccion: 'Firmas del generador y del operador pendientes. No se repite el viaje.',
+          },
+        });
+        await this.auditar(tx, actualizado, current.estado, 'RECTIFICACION_REQUIERE_FIRMAS', user, { archivo: archivo.id, destino });
+        return actualizado;
+      }
+      if (checklistCorregido) {
         const updated = await tx.manifiestos.update({
           where: { id },
           data: {
@@ -1163,6 +1186,7 @@ export class ManifiestosService {
           } : {}),
           es_gkn: esGkn,
           estado: 'VERIFICAR_DATOS',
+          checklist: Prisma.DbNull,
           motivo_correccion: null,
         },
       });
@@ -1180,7 +1204,7 @@ export class ManifiestosService {
     return {
       success: true,
       data: item,
-      mensaje: item.estado==='RECOLECCION'?'Se archivó el PDF anterior. Solicita ambas firmas para la rectificación.':item.estado === 'CONTADURIA'
+      mensaje: item.estado==='CORRECCION_DATOS'?'Se archivó el PDF anterior. Solicita ambas firmas para la rectificación.':item.estado === 'CONTADURIA'
         ? 'Datos corregidos; el manifiesto pasó a Contaduría.'
         : 'Datos corregidos; el manifiesto volvió a validación SHyMA.',
     };

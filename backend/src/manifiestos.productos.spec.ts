@@ -73,7 +73,7 @@ describe('Productos como residuos de manifiestos', () => {
     await service.crear({ es_gkn: true, producto_residuo_id: '18', nombre_residuo: 'Texto distinto' }, usuario);
     expect(productos.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id_Produc_Mater: 18 } }));
     expect(manifiestos.create.mock.calls[0][0].data.nombre_residuo).toBe(producto.nombre_Producto);
-    expect(manifiestos.create.mock.calls[0][0].data.no_Manifiesto).toBe('001GKN');
+    expect(manifiestos.create.mock.calls[0][0].data.no_Manifiesto).toBeNull();
   });
 
   it('rechaza productos inexistentes y texto libre nuevo', async () => {

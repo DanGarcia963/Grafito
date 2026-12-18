@@ -4,6 +4,7 @@ import {
   Controller,
   Get,
   Header,
+  Query,
   Param,
   ParseIntPipe,
   Post,
@@ -53,6 +54,13 @@ const pdfs = () => FileFieldsInterceptor(
 @Controller('api/manifiestos')
 export class ManifiestosController {
   constructor(private readonly service: ManifiestosService) {}
+
+  @Get('siguiente-folio')
+  @Areas('logistica')
+  @Header('Cache-Control', 'private, no-store')
+  proximoFolio(@Query('siglas') siglas: string) {
+    return this.service.proximoFolio(siglas);
+  }
 
   @Get()
   @Header('Cache-Control', 'private, no-store')

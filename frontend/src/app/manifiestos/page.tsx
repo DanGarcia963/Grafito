@@ -54,13 +54,13 @@ const stages: { id: Stage; label: string; area: string; hint: string }[] = [
   { id: 'RECOLECCION', label: 'Recolección', area: 'Operador / GKN externo', hint: 'Firmas de entrega y transporte. Almacén recibe GKN externo.' },
   { id: 'EN_TRANSITO', label: 'En tránsito', area: 'Almacén', hint: 'Confirma la llegada a planta.' },
   { id: 'PESAJE', label: 'Pesaje', area: 'Almacén', hint: 'Registra el peso real y el documento de llegada.' },
-  { id: 'VERIFICAR_DATOS', label: 'Verificar datos', area: 'SHyMA', hint: 'Completa el checklist documental y de trazabilidad.' },
-  { id: 'CORRECCION_DATOS', label: 'Corrección datos', area: 'Logística', hint: 'Corrige los datos observados y devuelve a SHyMA.' },
+  { id: 'VERIFICAR_DATOS', label: 'Validar datos', area: 'SHyMA', hint: 'Completa el checklist documental y de trazabilidad.' },
+  { id: 'CORRECCION_DATOS', label: 'Corrección de datos', area: 'Logística', hint: 'Revisa los datos y envía a Contaduría o devuelve a Validar datos.' },
   { id: 'CONTADURIA', label: 'Contaduría', area: 'Contaduría', hint: 'Registra la firma de la persona autenticada.' },
   { id: 'RESGUARDO', label: 'Resguardo', area: 'SHyMA', hint: 'Sube y conserva el PDF final del manifiesto.' },
 ];
 const completeDestinations = [
-  { id: 'VERIFICAR_DATOS', label: 'Validar datos', hint: 'SHyMA revisará el checklist antes de enviar a firma.', action: 'Registrar y enviar a validación' },
+  { id: 'VERIFICAR_DATOS', label: 'Validar datos', hint: 'SHyMA valida el checklist y Logística revisa los datos antes de la firma.', action: 'Registrar y enviar a validación' },
   { id: 'CONTADURIA', label: 'Contaduría para firma', hint: 'Pasa a firma sin pasar por el checklist de SHyMA.', action: 'Registrar y enviar a Contaduría' },
   { id: 'RESGUARDO', label: 'Resguardo directo', hint: 'Omite el checklist y la firma en el sistema. SHyMA deberá confirmar el PDF final.', action: 'Registrar y enviar a Resguardo' },
 ] as const;
@@ -256,7 +256,7 @@ function OrderClientFields({ catalogs, register, registerProduct, complete = fal
     </div>
     {!complete && <label className="flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-950 p-3 text-xs sm:col-span-2">
       <input type="checkbox" name="es_gkn" checked={gkn} onChange={e => setGkn(e.target.checked)} />
-      Es GKN · enviar directamente a Recolección
+      Es GKN · formato externo
     </label>}
     {!complete && (gkn
       ? <ProductField products={catalogs.productos} register={registerProduct} />
@@ -324,6 +324,34 @@ function ProductField({ products, current, register }: {
   return <CatalogField kind="Producto" required options={options} initialId={initialId} register={register} />;
 }
 
+function ProximoFolio({ siglas }: { siglas: string }) {
+  const [numero, setNumero] = useState('');
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (siglas.length !== 3) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const r = await apiFetch(API_URL + '/api/manifiestos/siguiente-folio?siglas=' + siglas,
+          { signal: controller.signal, cache: 'no-store' });
+        const result = await r.json();
+        if (!r.ok || !result.folio) throw new Error(result.message || 'No se pudo consultar el folio.');
+        if (!controller.signal.aborted) setNumero(result.folio);
+      } catch (e) {
+        if (!controller.signal.aborted) setError(e instanceof Error ? e.message : 'No se pudo consultar el folio.');
+      }
+    }, 200);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [siglas]);
+  return <label className="mt-2 block">No. de manifiesto
+    <input className="field font-semibold text-cyan-200" readOnly value={numero}
+      placeholder={siglas.length < 3 ? 'Falta razón social' : error ? 'Sin vista previa' : 'Consultando…'} />
+    <span className="mt-1 block" aria-live="polite">{error || (numero
+      ? 'Folio propuesto. Al guardar se confirma el siguiente disponible.'
+      : siglas.length < 3 ? 'Escribe al menos tres letras de la empresa generadora.' : 'Consultando la serie…')}</span>
+  </label>;
+}
+
 function MetadataInputs({ manifest, catalogs, register, registerProduct, withAssignment = false, allowGknEdit = false, complete = false }: {
   catalogs: Catalogs; registerProduct?: RegisterEntry<Product>; manifest?: Manifest; register?: RegisterEntry<Person>;
   withAssignment?: boolean; allowGknEdit?: boolean; complete?: boolean;
@@ -343,7 +371,7 @@ function MetadataInputs({ manifest, catalogs, register, registerProduct, withAss
             Generar folio automáticamente
           </label>
           <input type="hidden" name="folio_automatico" value={String(automatico)} />
-          {automatico ? <p className="mt-2" aria-live="polite">{siglas.length === 3
+          {automatico ? !complete ? <ProximoFolio key={siglas} siglas={siglas} /> : <p className="mt-2" aria-live="polite">{siglas.length === 3
             ? `El siguiente folio de la serie ###${siglas} se asignará al guardar.`
             : 'Las siglas se toman de las primeras tres letras de la razón social generadora.'}</p>
             : <label className="mt-2 block">No. de manifiesto
@@ -713,7 +741,7 @@ export default function ManifiestosPage() {
             {!cards.length && <p className="rounded-lg border border-dashed border-slate-800 p-4 text-center text-xs text-slate-600">Sin manifiestos en esta etapa</p>}
             {cards.map(m => {
               const expanded = expandedCards.has(m.id);
-              const folio = m.no_Manifiesto || `Manifiesto #${m.id}`;
+              const folio = m.no_Manifiesto || `Pedido sin folio · ID ${m.id}`;
               const generador = m.razon_social_generadora ?? m.orden_venta?.cliente.nombre ?? 'Generador pendiente';
               const panelId = `manifiesto-detalles-${m.id}`;
               return <article key={m.id} className="overflow-hidden rounded-xl border border-slate-700 bg-slate-950/80 shadow-sm">
@@ -765,7 +793,7 @@ export default function ManifiestosPage() {
               {(m.estado === 'EN_TRANSITO' || (m.estado === 'RECOLECCION' && m.es_gkn)) && area === 'almacen' && <button disabled={busy === m.id} onClick={() => void act(m.id, `/api/manifiestos/${m.id}/recibir`, {})} className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-amber-700 px-3 py-2 text-xs font-semibold hover:bg-amber-600 disabled:opacity-50"><Truck size={14} /> Confirmar llegada · pasar a Pesaje</button>}
               {m.estado === 'PESAJE' && area === 'almacen' && <button type="button" onClick={() => setModal({ tipo: 'pesaje', manifest: m })} className="mt-3 w-full rounded-lg bg-amber-700 px-3 py-2 text-xs font-semibold hover:bg-amber-600">Registrar pesaje</button>}
               {m.estado === 'VERIFICAR_DATOS' && area === 'seguridad' && <button type="button" onClick={() => openChecklist(m)} className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-cyan-700 px-3 py-2 text-xs font-semibold hover:bg-cyan-600"><ClipboardCheck size={14} /> Abrir checklist SHyMA</button>}
-              {m.estado === 'CORRECCION_DATOS' && area === 'logistica' && <button type="button" onClick={() => setModal({ tipo: 'corregir', manifest: m })} className="mt-3 w-full rounded-lg bg-amber-700 px-3 py-2 text-xs font-semibold hover:bg-amber-600">Corregir datos</button>}
+              {m.estado === 'CORRECCION_DATOS' && !m.formato_ust?.destino_firmas && area === 'logistica' && <button type="button" onClick={() => setModal({ tipo: 'corregir', manifest: m })} className="mt-3 w-full rounded-lg bg-amber-700 px-3 py-2 text-xs font-semibold hover:bg-amber-600">Revisar y corregir datos</button>}
               {m.estado === 'CONTADURIA' && area === 'contaduria' && <button disabled={busy === m.id} onClick={() => m.firmas_ust&&!m.es_gkn?setModal({tipo:'firmaUST',manifest:m}):void act(m.id, `/api/manifiestos/${m.id}/firmar`, {})} className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold hover:bg-emerald-600 disabled:opacity-50"><CheckCircle2 size={14} /> Firmar y enviar a Resguardo</button>}
               {m.estado === 'RESGUARDO' && area === 'seguridad' && <div className="mt-3 space-y-2">
                 {m.resguardado_en
@@ -791,7 +819,7 @@ export default function ManifiestosPage() {
     </div>}
     {modal && <FloatingModal
       title={modal.tipo === 'conciliar' ? 'Conciliar OV' : modal.tipo==='pdf'?'Manifiesto UST':modal.tipo==='firmaUST'?'Firma del destinatario':modal.tipo === 'crear' ? 'Crear solicitud para Recolección' : modal.tipo === 'completo' ? 'Registrar manifiesto completo' : modal.tipo === 'asignar' ? 'Asignar operador y generar folio' : modal.tipo === 'pesaje' ? 'Registrar pesaje de llegada' : modal.tipo === 'verificar' ? 'Checklist SHyMA' : modal.tipo === 'corregir' ? 'Corregir datos del manifiesto' : 'Guardar manifiesto en resguardo'}
-      description={modal.manifest ? `${modal.manifest.no_Manifiesto ?? `Manifiesto #${modal.manifest.id}`} · ${modal.manifest.orden_venta?.folio ?? (modal.manifest.es_gkn ? 'GKN' : 'Sin OV')}` : modal.tipo === 'crear' ? 'La solicitud queda en Pedido/Recolección para que las áreas continúen el flujo.' : 'SHyMA registra los datos y el expediente en una sola captura.'}
+      description={modal.manifest ? `${modal.manifest.no_Manifiesto ?? `Pedido sin folio · ID ${modal.manifest.id}`} · ${modal.manifest.orden_venta?.folio ?? (modal.manifest.es_gkn ? 'GKN' : 'Sin OV')}` : modal.tipo === 'crear' ? 'La solicitud queda en Pedido sin folio hasta que Logística asigne al operador.' : 'SHyMA registra los datos y el expediente en una sola captura.'}
       onClose={() => setModal(null)}
       closeDisabled={busy !== null}
       size={modal.tipo === 'conciliar' ? 'md' : 'xl'}
@@ -812,7 +840,7 @@ export default function ManifiestosPage() {
         <label>Razón social generadora<input name="razon_social_generadora" required maxLength={200} className="field" /></label>
         <label>Peso previsto del material a recibir (kg, opcional)<input name="peso_pedido" type="number" min="0.0001" step="0.0001" className="field" /></label>
         <DestinatarioUST datos={catalogs.datos_fijos_ust} />
-        <p className="text-xs text-slate-400 sm:col-span-2">Logística asigna el operador y genera el folio al pasar a Recolección. Para GKN el folio se asigna al guardar esta solicitud.</p>
+        <p className="text-xs text-slate-400 sm:col-span-2">Logística asigna el operador y genera el folio al pasar a Recolección. También aplica a GKN.</p>
         <button disabled={busy === 0} className="rounded-lg bg-cyan-700 px-4 py-2 font-semibold hover:bg-cyan-600 disabled:opacity-50 sm:col-span-2">Crear solicitud para Recolección</button>
       </fieldset></form>}
       {modal.tipo === 'completo' && <form onSubmit={createComplete} encType="multipart/form-data" className="space-y-4">
@@ -842,13 +870,13 @@ export default function ManifiestosPage() {
       {modal.tipo === 'verificar' && modal.manifest && <form onSubmit={submitForm(modal.manifest.id, `/api/manifiestos/${modal.manifest.id}/verificar`, f => ({ checklist: Object.fromEntries([...f.entries()].map(([k, v]) => [k, v === 'on'])) }))} className="space-y-3">
         <ChecklistInputs manifest={modal.manifest} trazabilidad={trazabilidad}
           consultando={consultandoTraza} errorTraza={errorTraza} />
-        <button disabled={busy === modal.manifest.id} className="flex w-full items-center justify-center gap-2 rounded-lg bg-cyan-700 px-3 py-2 text-sm font-semibold hover:bg-cyan-600 disabled:opacity-50"><ClipboardCheck size={14} /> Validar y enviar</button>
+        <button disabled={busy === modal.manifest.id} className="flex w-full items-center justify-center gap-2 rounded-lg bg-cyan-700 px-3 py-2 text-sm font-semibold hover:bg-cyan-600 disabled:opacity-50"><ClipboardCheck size={14} /> Validar y enviar a Corrección</button>
       </form>}
       {modal.tipo === 'corregir' && modal.manifest && <form onSubmit={submitForm(modal.manifest.id, `/api/manifiestos/${modal.manifest.id}/corregir`, f => Object.fromEntries([...f.entries()]))} className="space-y-4">
         <MetadataInputs catalogs={catalogs} manifest={modal.manifest} allowGknEdit />
-        <label>Después de corregir, enviar a<select name="destino" defaultValue="VERIFICAR_DATOS" className="field"><option value="VERIFICAR_DATOS">Revalidación del checklist SHyMA</option><option value="CONTADURIA">Contaduría, si se cumplen los controles pendientes</option></select></label>
-        <p className="text-[11px] text-slate-400">El pase directo vuelve a revisar los datos, el peso y la trazabilidad. SHyMA debe haber confirmado la clasificación GKN y la bitácora.</p>
-        <button disabled={busy === modal.manifest.id} className="w-full rounded-lg bg-amber-700 px-3 py-2 text-sm font-semibold hover:bg-amber-600 disabled:opacity-50">Guardar corrección y enviar</button>
+        <label>Después de revisar, enviar a<select name="destino" defaultValue="CONTADURIA" className="field"><option value="CONTADURIA">Contaduría para firma</option><option value="VERIFICAR_DATOS">Volver a Validar datos con SHyMA</option></select></label>
+        <p className="text-[11px] text-slate-400">Para pasar a Contaduría se revisan los datos, el peso y la trazabilidad. SHyMA debe haber confirmado la clasificación GKN y la bitácora.</p>
+        <button disabled={busy === modal.manifest.id} className="w-full rounded-lg bg-amber-700 px-3 py-2 text-sm font-semibold hover:bg-amber-600 disabled:opacity-50">Guardar revisión y enviar</button>
       </form>}
       {modal.tipo === 'resguardo' && modal.manifest && <form onSubmit={submitUpload(modal.manifest.id, `/api/manifiestos/${modal.manifest.id}/resguardo`)} className="space-y-4">
         {modal.manifest.firmas_ust&&modal.manifest.documento_manifiesto_nombre?<VisorUST id={modal.manifest.id}/>: <label>{modal.manifest.documento_manifiesto_nombre ? `PDF del manifiesto ya cargado: ${modal.manifest.documento_manifiesto_nombre}` : 'PDF final del manifiesto'}<input required={!modal.manifest.documento_manifiesto_nombre} name="documento_manifiesto" type="file" accept="application/pdf,.pdf" className="field" /></label>}

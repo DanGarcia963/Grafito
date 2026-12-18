@@ -14,7 +14,7 @@
       "residuos": [
         {"nombre":"Aceite de temple usado","capacidad":"1,000 L","tipo":"Tote","cantidad":"3400","unidad":"kg"}
       ],
-      "pasos": ["solicitud", "asignar", "declarar", "traslado", "conciliar", "llegada", "pesado", "validado", "firma", "archivo"]
+      "pasos": ["solicitud", "asignar", "declarar", "traslado", "conciliar", "llegada", "pesado", "validado", "aFirma", "firma", "archivo"]
     },
     {
       "id": "con-ov", "nombre": "Con OV inicial",
@@ -25,7 +25,7 @@
         {"nombre":"Aceite hidráulico usado","capacidad":"1,000 L","tipo":"Tote","cantidad":"3600","unidad":"kg"},
         {"nombre":"Aceite de corte usado","capacidad":"200 L","tipo":"Tambor","cantidad":"600","unidad":"kg"}
       ],
-      "pasos": ["venta", "asignar", "declarar", "traslado", "llegada", "pesado", "validado", "firma", "archivo"]
+      "pasos": ["venta", "asignar", "declarar", "traslado", "llegada", "pesado", "validado", "aFirma", "firma", "archivo"]
     },
     {
       "id": "correccion", "nombre": "Con corrección",
@@ -37,14 +37,14 @@
         {"nombre":"Aceite hidráulico usado","capacidad":"200 L","tipo":"Tambor","cantidad":"500","unidad":"kg"},
         {"nombre":"Aceite de corte usado","capacidad":"200 L","tipo":"Tambor","cantidad":"300","unidad":"kg"}
       ],
-      "pasos": ["venta", "asignar", "declarar", "traslado", "llegada", "pesado", "observacion", "rectificacion", "revalidar", "validado", "firma", "archivo"]
+      "pasos": ["venta", "asignar", "declarar", "traslado", "llegada", "pesado", "observacion", "rectificacion", "revalidar", "validado", "aFirma", "firma", "archivo"]
     },
     {
       "id": "gkn", "nombre": "GKN externo",
       "cliente": "GKN · Planta de prueba", "residuo": "Lubricante con grafito",
-      "folio": "001GKN", "orden": null, "operador": null, "placas": null,
+      "folio": "001GKN", "orden": null, "operador": "Operador de prueba", "placas": null,
       "previsto": 10800, "recibido": 10750,
-      "pasos": ["externo", "llegadaExterna", "pesado", "validado", "firmaExterna", "archivo"]
+      "pasos": ["pedidoGkn", "externo", "llegadaExterna", "pesado", "validado", "aFirma", "firmaExterna", "archivo"]
     }
   ],
   "eventos": {
@@ -77,9 +77,13 @@
       "detalle": "Ventas confirma la orden del mismo cliente. SHyMA la vincula al viaje en curso. El pedido automático se integra sin cambiar el folio ni las dos firmas.",
       "cambios": { "vinculada": true }
     },
+    "pedidoGkn": {
+      "hora": "08:00", "estado": "PEDIDO", "titulo": "Pedido externo", "area": "SHyMA",
+      "detalle": "Se crea la solicitud de GKN sin folio y sin OV."
+    },
     "externo": {
-      "hora": "08:00", "estado": "RECOLECCION", "titulo": "Recolección externa", "area": "SHyMA",
-      "detalle": "SHyMA registra una entrada externa de GKN. El folio se asigna al crear la solicitud y este caso continúa sin OV.",
+      "hora": "08:20", "estado": "RECOLECCION", "titulo": "Recolección externa", "area": "Logística",
+      "detalle": "Logística consulta el siguiente folio y confirma la asignación del operador para el formato externo de GKN.",
       "cambios": { "emitido": true }
     },
     "llegadaExterna": {
@@ -102,7 +106,7 @@
       "detalle": "SHyMA detecta que las placas capturadas difieren de las del documento de llegada. Envía la observación a Logística para corregir el dato firmado."
     },
     "rectificacion": {
-      "hora": "10:45", "estado": "RECOLECCION", "titulo": "Rectificación de placas", "area": "Logística",
+      "hora": "10:45", "estado": "CORRECCION_DATOS", "titulo": "Rectificación de placas", "area": "Logística",
       "detalle": "Logística corrige las placas. Se conserva la versión anterior y se solicitan de nuevo las firmas del operador y del generador. No se repite el viaje.",
       "cambios": { "corregido": true, "firmasTraslado": false }
     },
@@ -112,9 +116,13 @@
       "cambios": { "firmasTraslado": true }
     },
     "validado": {
-      "hora": "11:10", "estado": "CONTADURIA", "titulo": "Datos validados", "area": "SHyMA",
-      "detalle": "SHyMA valida los datos del generador, el residuo, el destino, la bitácora y los comprobantes aplicables. El expediente pasa a Contaduría para firma.",
+      "hora": "11:10", "estado": "CORRECCION_DATOS", "titulo": "Datos validados", "area": "SHyMA",
+      "detalle": "SHyMA valida los datos del generador, el residuo, el destino, la bitácora y los comprobantes aplicables. El expediente pasa a Corrección para revisión de Logística.",
       "cambios": { "validado": true }
+    },
+    "aFirma": {
+      "hora": "11:20", "estado": "CONTADURIA", "titulo": "Revisión de Logística", "area": "Logística",
+      "detalle": "Logística confirma los datos y envía a Contaduría para firma. Si requiere otra revisión, puede devolver el expediente a Validar datos."
     },
     "firma": {
       "hora": "11:30", "estado": "RESGUARDO", "titulo": "Firma del destinatario", "area": "Contaduría",

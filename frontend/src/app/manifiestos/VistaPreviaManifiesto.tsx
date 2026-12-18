@@ -16,6 +16,7 @@ const cambios: Record<string, string[]> = {
   observacion: ['placas'],
   rectificacion: ['placas', 'firma_transportista', 'firma_generador'],
   revalidar: ['firma_generador', 'firma_transportista'],
+  aFirma: ['firma_destinatario'],
   validado: ['destinatario', 'autorizacion_destinatario', 'residuos_recibidos'],
   firma: ['firma_destinatario', 'nombre_destinatario', 'cargo_destinatario'],
   archivo: ['firma_destinatario'],
@@ -24,7 +25,7 @@ const cambios: Record<string, string[]> = {
 
 // GKN usa un formato externo. La ficha ilustrativa muestra solo los datos del recorrido.
 const filaExterna: Record<string, number> = {
-  llegadaExterna: 4, pesado: 5, validado: 6, firmaExterna: 7, archivo: 8,
+  llegadaExterna: 4, pesado: 5, validado: 6, aFirma: 7, firmaExterna: 7, archivo: 8,
 };
 function RegistroExterno({ caso, datos, avance, paso }: Hoja) {
   const filas = [
@@ -39,7 +40,7 @@ function RegistroExterno({ caso, datos, avance, paso }: Hoja) {
     <text x="40" y="54" fontSize="13" fontWeight="bold" fill="#0f766e">GKN · FORMATO EXTERNO</text>
     <text x="572" y="54" fontSize="13" textAnchor="end" fontWeight="bold" fill="#a23b13">SIMULACIÓN · SIN VALIDEZ</text>
     <text x="40" y="108" fontSize="24" fontWeight="bold">Registro de recepción</text>
-    <text x="572" y="108" fontSize="22" fontWeight="bold" textAnchor="end">{caso.folio}</text>
+    <text x="572" y="108" fontSize="22" fontWeight="bold" textAnchor="end">{avance.emitido ? caso.folio : 'Sin folio'}</text>
     <text x="40" y="142" fontSize="14">Ficha ilustrativa. GKN utiliza su propio documento.</text>
     {filas.map(([campo, valor], i) => <g key={campo} transform={'translate(40 ' + (178 + i * 55) + ')'}>
       <rect fill={i === filaExterna[paso] ? '#ccfbf1' : i % 2 ? '#f1f5f9' : '#fff'}

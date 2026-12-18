@@ -161,7 +161,7 @@ function render(){
   }
   if(!done){
    const b=button(p,q.confirmar?'Confirmación pendiente de sincronización':v.rectificacion?'Confirmar rectificación':'Confirmar recolección',async()=>{
-    if(busy||!confirm(v.rectificacion?'¿Confirmar nuevas firmas y devolver a SHyMA?':'¿Confirmar la entrega y el inicio del traslado?'))return;
+    if(busy||!confirm(v.rectificacion?'¿Confirmar las nuevas firmas y continuar con el destino elegido por Logística?':'¿Confirmar la entrega y el inicio del traslado?'))return;
     busy=true;try{await enqueue(v,{confirmar:true})}finally{busy=false}await sync();
    },'go');b.disabled=q.confirmar||!roles.every(r=>q[r]||v[r]);
   }

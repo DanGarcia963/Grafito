@@ -51,11 +51,11 @@ describe('Simulación de manifiestos', () => {
     const etapas = pasos.map(p => p.estado);
     for (const etapa of etapas) expect(ETAPAS_MANIFIESTO).toContain(etapa);
     expect(pasos.map(p => p.hora)).toEqual(pasos.map(p => p.hora).sort());
-    expect(etapas.slice(-3)).toEqual(['CONTADURIA', 'RESGUARDO', 'RESGUARDO']);
+    expect(etapas.slice(-5)).toEqual(['VERIFICAR_DATOS', 'CORRECCION_DATOS', 'CONTADURIA', 'RESGUARDO', 'RESGUARDO']);
     expect(pasos.at(-1)).toBe(eventos.archivo);
     if (caso.id === 'gkn') {
       expect(caso.orden).toBeNull();
-      expect(etapas.slice(0, 2)).toEqual(['RECOLECCION', 'PESAJE']);
+      expect(etapas.slice(0, 3)).toEqual(['PEDIDO', 'RECOLECCION', 'PESAJE']);
       expect(etapas).not.toContain('EN_TRANSITO');
     } else {
       expect(caso.orden).toMatch(/^OV-DEMO-/);
@@ -81,6 +81,7 @@ describe('Simulación de manifiestos', () => {
     expect(eventos.conciliar.cambios).toEqual({ vinculada: true });
     const correccion = casos.find(c => c.id === 'correccion')!;
     expect(correccion.pasos.slice(6, 9)).toEqual(['observacion', 'rectificacion', 'revalidar']);
+    expect(eventos.rectificacion.estado).toBe('CORRECCION_DATOS');
     expect(eventos.rectificacion.cambios.firmasTraslado).toBe(false);
     expect(eventos.revalidar.cambios.firmasTraslado).toBe(true);
     expect(eventos.revalidar.estado).toBe('VERIFICAR_DATOS');
