@@ -11,21 +11,33 @@
       "cliente": "Kimex · Planta de prueba", "residuo": "Aceite de temple usado",
       "folio": "001KIM", "orden": "OV-DEMO-014", "operador": "Operador 01", "placas": "DEMO-01",
       "previsto": 3400, "recibido": 3480,
-      "pasos": ["solicitud", "asignar", "traslado", "conciliar", "llegada", "pesado", "validado", "firma", "archivo"]
+      "residuos": [
+        {"nombre":"Aceite de temple usado","capacidad":"1,000 L","tipo":"Tote","cantidad":"3400","unidad":"kg"}
+      ],
+      "pasos": ["solicitud", "asignar", "declarar", "traslado", "conciliar", "llegada", "pesado", "validado", "firma", "archivo"]
     },
     {
       "id": "con-ov", "nombre": "Con OV inicial",
       "cliente": "Barras del Centro · Prueba", "residuo": "Aceite hidráulico usado",
       "folio": "001BAR", "orden": "OV-DEMO-015", "operador": "Operador 02", "placas": "DEMO-02",
       "previsto": 4200, "recibido": 4170,
-      "pasos": ["venta", "asignar", "traslado", "llegada", "pesado", "validado", "firma", "archivo"]
+      "residuos": [
+        {"nombre":"Aceite hidráulico usado","capacidad":"1,000 L","tipo":"Tote","cantidad":"3600","unidad":"kg"},
+        {"nombre":"Aceite de corte usado","capacidad":"200 L","tipo":"Tambor","cantidad":"600","unidad":"kg"}
+      ],
+      "pasos": ["venta", "asignar", "declarar", "traslado", "llegada", "pesado", "validado", "firma", "archivo"]
     },
     {
       "id": "correccion", "nombre": "Con corrección",
       "cliente": "Kimex · Planta de prueba", "residuo": "Aceite de temple usado",
       "folio": "002KIM", "orden": "OV-DEMO-016", "operador": "Operador 03", "placas": "DEMO-42", "placasCorregidas": "DEMO-24",
       "previsto": 3600, "recibido": 3560,
-      "pasos": ["venta", "asignar", "traslado", "llegada", "pesado", "observacion", "rectificacion", "revalidar", "validado", "firma", "archivo"]
+      "residuos": [
+        {"nombre":"Aceite de temple usado","capacidad":"1,000 L","tipo":"Tote","cantidad":"2800","unidad":"kg"},
+        {"nombre":"Aceite hidráulico usado","capacidad":"200 L","tipo":"Tambor","cantidad":"500","unidad":"kg"},
+        {"nombre":"Aceite de corte usado","capacidad":"200 L","tipo":"Tambor","cantidad":"300","unidad":"kg"}
+      ],
+      "pasos": ["venta", "asignar", "declarar", "traslado", "llegada", "pesado", "observacion", "rectificacion", "revalidar", "validado", "firma", "archivo"]
     },
     {
       "id": "gkn", "nombre": "GKN externo",
@@ -38,7 +50,7 @@
   "eventos": {
     "solicitud": {
       "hora": "08:00", "estado": "PEDIDO", "titulo": "Solicitud sin OV", "area": "SHyMA",
-      "detalle": "SHyMA registra el cliente y el residuo sin asignar una orden de venta. El pedido queda listo para que Logística asigne al operador."
+      "detalle": "SHyMA registra al cliente sin asignar una orden de venta. El peso previsto es una referencia. La sección de residuos queda pendiente del generador."
     },
     "venta": {
       "hora": "08:00", "estado": "PEDIDO", "titulo": "OV confirmada", "area": "Ventas",
@@ -50,9 +62,14 @@
       "detalle": "Logística asigna al operador y envía el pedido a Recolección. El folio combina el consecutivo de la empresa con las tres primeras letras de su razón social.",
       "cambios": { "emitido": true }
     },
+    "declarar": {
+      "hora": "09:00", "estado": "RECOLECCION", "titulo": "Declaración de residuos", "area": "Generador",
+      "detalle": "En el portal del operador, el generador captura el primer residuo. Con + puede agregar hasta dos más. Revisa las cantidades y firma el documento.",
+      "cambios": { "declarado": true }
+    },
     "traslado": {
       "hora": "09:10", "estado": "EN_TRANSITO", "titulo": "Salida del transporte", "area": "Operador",
-      "detalle": "El generador y el operador firman por separado. El operador confirma la recolección y el transporte sale hacia US Technologies.",
+      "detalle": "El operador revisa los residuos que declaró el generador, firma y confirma la salida hacia US Technologies.",
       "cambios": { "firmasTraslado": true }
     },
     "conciliar": {

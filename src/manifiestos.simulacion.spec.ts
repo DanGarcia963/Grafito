@@ -59,17 +59,28 @@ describe('Simulación de manifiestos', () => {
       expect(etapas).not.toContain('EN_TRANSITO');
     } else {
       expect(caso.orden).toMatch(/^OV-DEMO-/);
-      expect(etapas.slice(0, 3)).toEqual(['PEDIDO', 'RECOLECCION', 'EN_TRANSITO']);
+      expect(etapas.slice(0, 4)).toEqual(['PEDIDO', 'RECOLECCION', 'RECOLECCION', 'EN_TRANSITO']);
+      const vistas=vistasSimulacion()[caso.id];
+      for (const vista of vistas.slice(0,2)) {
+        expect(vista.campos.residuo_1).toBe('');
+        expect(vista.campos.cantidad_1).toBe('');
+      }
+      expect(vistas[2].marcas).toEqual(['generador']);
+      expect(vistas[3].marcas).toEqual(['generador','operador']);
+      caso.residuos?.forEach((fila,i)=>{
+        expect(vistas[2].campos['residuo_'+(i+1)]).toBe(fila.nombre);
+        expect(vistas[2].campos['cantidad_'+(i+1)]).toBe(fila.cantidad);
+      });
     }
   });
 
   it('concilia en tránsito y conserva las firmas. La rectificación sí vuelve a pedirlas', () => {
     const sinOV = casos.find(c => c.id === 'sin-ov')!;
-    expect(sinOV.pasos.slice(0, 4)).toEqual(['solicitud', 'asignar', 'traslado', 'conciliar']);
+    expect(sinOV.pasos.slice(0, 5)).toEqual(['solicitud', 'asignar', 'declarar', 'traslado', 'conciliar']);
     expect(eventos.conciliar.estado).toBe(eventos.traslado.estado);
     expect(eventos.conciliar.cambios).toEqual({ vinculada: true });
     const correccion = casos.find(c => c.id === 'correccion')!;
-    expect(correccion.pasos.slice(5, 8)).toEqual(['observacion', 'rectificacion', 'revalidar']);
+    expect(correccion.pasos.slice(6, 9)).toEqual(['observacion', 'rectificacion', 'revalidar']);
     expect(eventos.rectificacion.cambios.firmasTraslado).toBe(false);
     expect(eventos.revalidar.cambios.firmasTraslado).toBe(true);
     expect(eventos.revalidar.estado).toBe('VERIFICAR_DATOS');
@@ -83,13 +94,15 @@ describe('Simulación de manifiestos', () => {
     expect(v).toHaveLength(c.pasos.length);
     expect(v[0].campos.manifiesto||'').toBe('');
     expect(v[1].campos.manifiesto).toBe(c.folio);
-    expect(v[2].marcas).toEqual(['generador','operador']);
-    expect(v[3].campos.fecha_recepcion).toBeTruthy();
-    expect(v[4].campos.residuos_recibidos).toBe(c.recibido+' kg');
-    expect(v[6].campos.placas).toBe(c.placasCorregidas);
-    expect(v[6].marcas).toEqual([]);
-    expect(v[7].marcas).toEqual(['generador','operador']);
-    expect(v[7].campos.residuos_recibidos).toBe(v[4].campos.residuos_recibidos);
+    const paso=(id:string)=>v[c.pasos.indexOf(id)];
+    expect(paso('traslado').marcas).toEqual(['generador','operador']);
+    expect(paso('llegada').campos.fecha_recepcion).toBeTruthy();
+    expect(paso('pesado').campos.residuos_recibidos).toBe(c.recibido+' kg');
+    expect(paso('rectificacion').campos.placas).toBe(c.placasCorregidas);
+    expect(paso('rectificacion').marcas).toEqual([]);
+    expect(paso('revalidar').marcas).toEqual(['generador','operador']);
+    expect(paso('revalidar').campos.residuos_recibidos).toBe(paso('pesado').campos.residuos_recibidos);
+    expect(paso('revalidar').campos.residuo_3).toBe(paso('declarar').campos.residuo_3);
     expect(v.at(-1)?.marcas).toEqual(['generador','operador','destinatario','sello']);
     const p=pdfSimulacion(c,c.pasos.length-1).toString('latin1');
     expect(p.startsWith('%PDF-')).toBe(true);

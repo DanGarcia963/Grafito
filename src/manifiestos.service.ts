@@ -1,17 +1,20 @@
 import { ficha, trazo } from './operador.controller';
+import { esCampoResiduo } from './manifiestos.residuos';
 import { createHash, randomUUID } from 'node:crypto';
 import { camposUST, pdfRecoleccion, type Datos, type Firma } from './recoleccion.pdf';
 import { DATOS_FIJOS_UST, DESTINO_UST, FORMATO_FIJO_UST, siguienteFolio, siglasGeneradora } from './manifiestos.emision';
 type RegistroUST={operador:Firma;generador:Firma;pdf:Uint8Array;huella:string;version:string;datos:Datos};
-function formatoUST(body:Record<string,unknown>, previo:Prisma.JsonValue={}):Datos {
+function formatoUST(body:Record<string,unknown>, previo:Prisma.JsonValue={}, admitirResiduos=true):Datos {
  const d: Datos = { ...((previo || {}) as Datos), ...FORMATO_FIJO_UST };
  for(const k of [...Object.keys(camposUST),'observaciones']){
   if (Object.hasOwn(FORMATO_FIJO_UST, k)) continue;
+  if (!admitirResiduos && esCampoResiduo(k)) continue;
   const value=body['ust_'+k];if(typeof value!=='string')continue;
   const v=value.trim();
   if(v.length>180)throw new BadRequestException('El campo '+k+' supera 180 caracteres.');
   d[k]=v;
  }
+ if (!admitirResiduos) return d;
  for(const i of [1,2,3]){
   const cantidad=d['cantidad_'+i];
   if(cantidad&&(!/^\d+(\.\d{1,4})?$/.test(cantidad)||Number(cantidad)<=0))throw new BadRequestException('Cantidad incorrecta en el renglón '+i);
@@ -182,7 +185,7 @@ export class ManifiestosService {
     const existente = await tx.manifiestos.findFirst({
       where: { orden_venta_id: ordenId },
       select: {
-        id: true, estado: true, no_Manifiesto: true,
+        id: true, estado: true, no_Manifiesto: true, nombre_residuo: true, formato_ust: true,
         eventos: { where: { accion: 'OV_CONCILIADA' }, select: { id: true }, take: 1 },
       },
     });
@@ -643,7 +646,8 @@ export class ManifiestosService {
       throw new BadRequestException('Selecciona el cliente para conciliar la OV posteriormente.');
     const values = this.datos(body);
     const item = await this.prisma.$transaction(async (tx) => {
-      values.nombre_residuo = await this.nombreResiduo(tx, body);
+      // El formato externo de GKN no pasa por la firma del generador en el portal.
+      if (esGkn) values.nombre_residuo = await this.nombreResiduo(tx, body);
       if (ordenId)
         await tx.$queryRaw`SELECT id FROM crm_ordenes_venta WHERE id = ${ordenId} FOR UPDATE`;
       const orden = ordenId
@@ -674,7 +678,8 @@ export class ManifiestosService {
         ...(orden ? { orden_venta_id: orden.id, cliente_id: orden.persona_id } : {}),
         ...(!orden && clienteId ? { cliente_id: clienteId } : {}),
         razon_social_generadora: generadora,
-        nombre_residuo: values.nombre_residuo ?? null,
+        nombre_residuo: esGkn ? values.nombre_residuo : existente?.nombre_residuo ?? null,
+        ...(!esGkn && existente ? { formato_ust: formatoUST({}, existente.formato_ust, false) } : {}),
         numero_compra: values.numero_compra ?? orden?.orden_cliente ?? null,
         peso_pedido: this.decimal(body.peso_pedido, 'Peso del pedido', false),
         creado_por: user.usuario,
@@ -809,14 +814,14 @@ export class ManifiestosService {
       await tx.$queryRaw`SELECT id FROM manifiestos WHERE id = ${id} FOR UPDATE`;
       const current = await this.obtener(tx, id);
       this.exigirEstado(current, 'PEDIDO');
-      values.nombre_residuo = await this.nombreResiduo(tx, body, current.nombre_residuo);
+      values.nombre_residuo = current.nombre_residuo;
       await this.validarOperador(tx, operadorId);
       values.razon_social_generadora ??= current.razon_social_generadora;
       const numero = current.no_Manifiesto ?? await siguienteFolio(tx, values.razon_social_generadora);
       const updated = await tx.manifiestos.update({
         where: { id },
         data: {
-          formato_ust: formatoUST(body,current.formato_ust),
+          formato_ust: formatoUST(body,current.formato_ust,false),
           no_Manifiesto: numero,
           fecha_Expedicion: fecha,
           operador_id: operadorId,
@@ -1013,13 +1018,14 @@ export class ManifiestosService {
       await tx.$queryRaw`SELECT id FROM manifiestos WHERE id = ${id} FOR UPDATE`;
       const current = await this.obtener(tx, id);
       this.exigirEstado(current, 'CORRECCION_DATOS');
-      values.nombre_residuo = await this.nombreResiduo(tx, body, current.nombre_residuo);
+      const [registro]=await tx.$queryRaw<RegistroUST[]>`select * from manifiesto_recolecciones where manifiesto_id=${id} and confirmado is not null`;
+      values.nombre_residuo = registro ? current.nombre_residuo : await this.nombreResiduo(tx, body, current.nombre_residuo);
       const esGkn = Object.hasOwn(body, 'es_gkn')
         ? body.es_gkn === true || body.es_gkn === 'true'
         : current.es_gkn;
       if (!current.orden_venta_id && !esGkn && !current.cliente_id)
         throw new BadRequestException('Un manifiesto sin OV requiere un cliente para poder conciliarlo.');
-      const formato_ust=formatoUST(body,current.formato_ust);
+      const formato_ust=formatoUST(body,current.formato_ust,!registro);
       const merged = { ...current, ...values, es_gkn: esGkn, formato_ust };
       if (current.no_Manifiesto && /^\d{3}[A-Z]{3}$/.test(current.no_Manifiesto) &&
           current.razon_social_generadora !== merged.razon_social_generadora &&
@@ -1042,11 +1048,10 @@ export class ManifiestosService {
       if (faltantes.length)
         throw new BadRequestException(`Completa los datos antes de enviar el manifiesto: ${faltantes.join(', ')}.`);
 
-      const [registro]=await tx.$queryRaw<RegistroUST[]>`select * from manifiesto_recolecciones where manifiesto_id=${id} and confirmado is not null`;
       if(registro){
         if(esGkn!==current.es_gkn) throw new BadRequestException('Un traslado firmado no puede reclasificarse como externo.');
         const operador=await tx.personas.findUnique({where:{id_Persona:current.operador_id!},select:{nombre:true}});
-        if(ficha({...merged,operador}).version!==registro.version){
+        if(body.revisar_residuos==='on' || body.revisar_residuos===true || ficha({...merged,operador}).version!==registro.version){
           const [archivo]=await tx.$queryRaw<{id:number}[]>`insert into manifiesto_versiones_ust(manifiesto_id,motivo,pdf,huella,version,evidencia)
            select manifiesto_id,'Corrección de datos firmados',pdf,huella,version,jsonb_build_object('operador',operador,'generador',generador,'datos',datos) from manifiesto_recolecciones where manifiesto_id=${id} returning id`;
           await tx.$executeRaw`delete from manifiesto_recolecciones where manifiesto_id=${id}`;
