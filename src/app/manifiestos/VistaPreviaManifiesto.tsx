@@ -33,7 +33,7 @@ function RegistroExterno({ caso, datos, avance, paso }: Hoja) {
     ['Destinatario', datos.destino], ['Fecha de recepción', avance.enPlanta ? datos.ejemplo.fecha : 'Pendiente'],
     ['Peso recibido', avance.pesado ? caso.recibido + ' kg' : 'Pendiente'],
     ['Validación de SHyMA', avance.validado ? 'Validado' : 'Pendiente'],
-    ['Firma de Contaduría', avance.firmado ? 'Firma simulada' : 'Pendiente'],
+    ['Firma de SHyMA', avance.firmado ? 'Firma simulada' : 'Pendiente'],
     ['Resguardo del PDF', avance.resguardado ? 'Resguardo simulado' : 'Pendiente'],
   ];
   return <>

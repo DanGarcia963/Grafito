@@ -29,7 +29,7 @@ type Manifest = {
   fecha_recepcion_almacen: string | null; checklist: Record<string, boolean> | null; motivo_correccion: string | null;
   documento_llegada_nombre: string | null; documento_manifiesto_nombre: string | null; resguardado_en: string | null;
   creado_en: string; actualizado_en: string; operador?: { id_Persona: number; nombre: string } | null;
-  firmado_por?: { id_Persona: number; nombre: string } | null; resguardado_por?: { id_Persona: number; nombre: string } | null;
+  firmado_en?: string | null; firmado_por?: { id_Persona: number; nombre: string } | null; resguardado_por?: { id_Persona: number; nombre: string } | null;
   cliente?: Client | null; orden_venta?: Order | null; eventos: EventItem[];
 };
 type Product = { id_Produc_Mater: number; nombre_Producto: string; UM: string };
@@ -55,13 +55,13 @@ const stages: { id: Stage; label: string; area: string; hint: string }[] = [
   { id: 'EN_TRANSITO', label: 'En tránsito', area: 'Almacén', hint: 'Confirma la llegada a planta.' },
   { id: 'PESAJE', label: 'Pesaje', area: 'Almacén', hint: 'Registra el peso real y el documento de llegada.' },
   { id: 'VERIFICAR_DATOS', label: 'Validar datos', area: 'SHyMA', hint: 'Completa el checklist documental y de trazabilidad.' },
-  { id: 'CORRECCION_DATOS', label: 'Corrección de datos', area: 'Logística', hint: 'Revisa los datos y envía a Contaduría o devuelve a Validar datos.' },
-  { id: 'CONTADURIA', label: 'Contaduría', area: 'Contaduría', hint: 'Registra la firma de la persona autenticada.' },
+  { id: 'CORRECCION_DATOS', label: 'Corrección de datos', area: 'Logística', hint: 'Revisa los datos y envía a Firma y sello o devuelve a Validar datos.' },
+  { id: 'CONTADURIA', label: 'Firma y sello', area: 'SHyMA', hint: 'Revisa el documento y registra la firma antes de enviarlo a Resguardo.' },
   { id: 'RESGUARDO', label: 'Resguardo', area: 'SHyMA', hint: 'Sube y conserva el PDF final del manifiesto.' },
 ];
 const completeDestinations = [
   { id: 'VERIFICAR_DATOS', label: 'Validar datos', hint: 'SHyMA valida el checklist y Logística revisa los datos antes de la firma.', action: 'Registrar y enviar a validación' },
-  { id: 'CONTADURIA', label: 'Contaduría para firma', hint: 'Pasa a firma sin pasar por el checklist de SHyMA.', action: 'Registrar y enviar a Contaduría' },
+  { id: 'CONTADURIA', label: 'Firma y sello', hint: 'Pasa a firma sin pasar por el checklist de SHyMA.', action: 'Registrar y enviar a Firma y sello' },
   { id: 'RESGUARDO', label: 'Resguardo directo', hint: 'Omite el checklist y la firma en el sistema. SHyMA deberá confirmar el PDF final.', action: 'Registrar y enviar a Resguardo' },
 ] as const;
 
@@ -794,8 +794,9 @@ export default function ManifiestosPage() {
               {m.estado === 'PESAJE' && area === 'almacen' && <button type="button" onClick={() => setModal({ tipo: 'pesaje', manifest: m })} className="mt-3 w-full rounded-lg bg-amber-700 px-3 py-2 text-xs font-semibold hover:bg-amber-600">Registrar pesaje</button>}
               {m.estado === 'VERIFICAR_DATOS' && area === 'seguridad' && <button type="button" onClick={() => openChecklist(m)} className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-cyan-700 px-3 py-2 text-xs font-semibold hover:bg-cyan-600"><ClipboardCheck size={14} /> Abrir checklist SHyMA</button>}
               {m.estado === 'CORRECCION_DATOS' && !m.formato_ust?.destino_firmas && area === 'logistica' && <button type="button" onClick={() => setModal({ tipo: 'corregir', manifest: m })} className="mt-3 w-full rounded-lg bg-amber-700 px-3 py-2 text-xs font-semibold hover:bg-amber-600">Revisar y corregir datos</button>}
-              {m.estado === 'CONTADURIA' && area === 'contaduria' && <button disabled={busy === m.id} onClick={() => m.firmas_ust&&!m.es_gkn?setModal({tipo:'firmaUST',manifest:m}):void act(m.id, `/api/manifiestos/${m.id}/firmar`, {})} className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold hover:bg-emerald-600 disabled:opacity-50"><CheckCircle2 size={14} /> Firmar y enviar a Resguardo</button>}
+              {m.estado === 'CONTADURIA' && area === 'seguridad' && <button disabled={busy === m.id} onClick={() => setModal({tipo:'firmaUST',manifest:m})} className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold hover:bg-emerald-600 disabled:opacity-50"><CheckCircle2 size={14} /> Revisar firma y sello</button>}
               {m.estado === 'RESGUARDO' && area === 'seguridad' && <div className="mt-3 space-y-2">
+                {m.firmado_en && <p className="text-xs text-teal-200">Firma registrada {showDate(m.firmado_en)}{m.firmado_por && ' · '+m.firmado_por.nombre}</p>}
                 {m.resguardado_en
                   ? <p className="rounded-lg border border-emerald-900 bg-emerald-950/50 p-2 text-xs text-emerald-200">Resguardado {showDate(m.resguardado_en)}{m.resguardado_por ? ` · ${m.resguardado_por.nombre}` : ''}</p>
                   : <button type="button" onClick={() => setModal({ tipo: 'resguardo', manifest: m })} className="w-full rounded-lg bg-cyan-700 px-3 py-2 text-xs font-semibold hover:bg-cyan-600">{m.documento_manifiesto_nombre ? 'Confirmar resguardo' : 'Guardar PDF en resguardo'}</button>}
@@ -806,7 +807,7 @@ export default function ManifiestosPage() {
               </div>}
 
               <details className="mt-3 border-t border-slate-800 pt-2"><summary className="cursor-pointer text-[11px] text-slate-500">Bitácora · {m.eventos.length}</summary>
-                <ol className="mt-2 space-y-2">{m.eventos.map(event => <li key={event.id} className="border-l border-slate-700 pl-2 text-[10px]"><span className="text-slate-300">{event.accion.replaceAll('_', ' ')}{event.accion === 'REGISTRO_COMPLETO_POR_SHYMA' && event.estado_nuevo && (
+                <ol className="mt-2 space-y-2">{m.eventos.map(event => <li key={event.id} className="border-l border-slate-700 pl-2 text-[10px]"><span className="text-slate-300">{event.accion === 'FIRMA_CONTADURIA' ? 'Firma del destinatario' : event.accion === 'DATOS_CORREGIDOS_A_CONTADURIA' ? 'Enviado a Firma y sello' : event.accion.replaceAll('_', ' ')}{event.accion === 'REGISTRO_COMPLETO_POR_SHYMA' && event.estado_nuevo && (
                   <> → {stages.find(stage => stage.id === event.estado_nuevo)?.label ?? event.estado_nuevo}</>
                 )}{event.accion === 'OV_CONCILIADA' && ` · ${event.datos?.folio_orden ?? ''}`}</span><span className="block text-slate-500">{event.actor?.nombre ?? event.actor_usuario} · {showDate(event.creado_en)}</span></li>)}</ol>
               </details>
@@ -818,7 +819,7 @@ export default function ManifiestosPage() {
       })}
     </div>}
     {modal && <FloatingModal
-      title={modal.tipo === 'conciliar' ? 'Conciliar OV' : modal.tipo==='pdf'?'Manifiesto UST':modal.tipo==='firmaUST'?'Firma del destinatario':modal.tipo === 'crear' ? 'Crear solicitud para Recolección' : modal.tipo === 'completo' ? 'Registrar manifiesto completo' : modal.tipo === 'asignar' ? 'Asignar operador y generar folio' : modal.tipo === 'pesaje' ? 'Registrar pesaje de llegada' : modal.tipo === 'verificar' ? 'Checklist SHyMA' : modal.tipo === 'corregir' ? 'Corregir datos del manifiesto' : 'Guardar manifiesto en resguardo'}
+      title={modal.tipo === 'conciliar' ? 'Conciliar OV' : modal.tipo==='pdf'?'Manifiesto UST':modal.tipo==='firmaUST'?'Firma y sello · SHyMA':modal.tipo === 'crear' ? 'Crear solicitud para Recolección' : modal.tipo === 'completo' ? 'Registrar manifiesto completo' : modal.tipo === 'asignar' ? 'Asignar operador y generar folio' : modal.tipo === 'pesaje' ? 'Registrar pesaje de llegada' : modal.tipo === 'verificar' ? 'Checklist SHyMA' : modal.tipo === 'corregir' ? 'Corregir datos del manifiesto' : 'Guardar manifiesto en resguardo'}
       description={modal.manifest ? `${modal.manifest.no_Manifiesto ?? `Pedido sin folio · ID ${modal.manifest.id}`} · ${modal.manifest.orden_venta?.folio ?? (modal.manifest.es_gkn ? 'GKN' : 'Sin OV')}` : modal.tipo === 'crear' ? 'La solicitud queda en Pedido sin folio hasta que Logística asigne al operador.' : 'SHyMA registra los datos y el expediente en una sola captura.'}
       onClose={() => setModal(null)}
       closeDisabled={busy !== null}
@@ -826,8 +827,23 @@ export default function ManifiestosPage() {
       theme="dark"
     >
       {error && <p role="alert" className="mb-3 rounded-lg border border-red-900 bg-red-950/70 p-3 text-sm text-red-200">{error}</p>}
-      {(modal.tipo==='pdf'||modal.tipo==='firmaUST')&&modal.manifest&&<VisorUST id={modal.manifest.id} version={modal.version}/>}
-      {modal.tipo==='firmaUST'&&modal.manifest&&<FirmaUST busy={busy!==null} onConfirm={async body=>{
+      {modal.tipo==='pdf'&&modal.manifest&&<VisorUST id={modal.manifest.id} version={modal.version}/>}
+      {modal.tipo==='firmaUST' && modal.manifest && area==='seguridad' && <>
+        {modal.manifest.firmas_ust && !modal.manifest.es_gkn ? <VisorUST id={modal.manifest.id}/> :
+          modal.manifest.documento_manifiesto_nombre ? <VisorUST id={modal.manifest.id} adjunto/> :
+          !modal.manifest.es_gkn && <VisorUST id={modal.manifest.id}/>}
+        <p className="my-3 text-sm text-cyan-200">El resguardo se confirma por separado después de registrar la firma.</p>
+        {(!modal.manifest.firmas_ust || modal.manifest.es_gkn) && <form className="space-y-4" onSubmit={async e=>{
+          e.preventDefault();
+          const m=modal.manifest!;
+          if(await act(m.id,'/api/manifiestos/'+m.id+'/firmar',{})) setModal(null);
+        }}>
+          <p>Esta acción registra la firma en la bitácora. El PDF firmado se verifica en Resguardo.</p>
+          <label className="block"><input type="checkbox" required/> Confirmo que revisé el documento y que ya tiene la firma y el sello del destinatario.</label>
+          <button disabled={busy!==null} className="rounded bg-teal-700 p-3">Registrar firma y enviar a Resguardo</button>
+        </form>}
+      </>}
+      {modal.tipo==='firmaUST'&&area==='seguridad'&&modal.manifest?.firmas_ust&&!modal.manifest.es_gkn&&<FirmaUST busy={busy!==null} onConfirm={async body=>{
         const m=modal.manifest!;if(await act(m.id,'/api/manifiestos/'+m.id+'/firmar',{...body,actualizado:m.actualizado_en}))setModal(null);
       }}/>}
       {modal.tipo === 'conciliar' && modal.manifest && area === 'seguridad' &&
@@ -874,12 +890,14 @@ export default function ManifiestosPage() {
       </form>}
       {modal.tipo === 'corregir' && modal.manifest && <form onSubmit={submitForm(modal.manifest.id, `/api/manifiestos/${modal.manifest.id}/corregir`, f => Object.fromEntries([...f.entries()]))} className="space-y-4">
         <MetadataInputs catalogs={catalogs} manifest={modal.manifest} allowGknEdit />
-        <label>Después de revisar, enviar a<select name="destino" defaultValue="CONTADURIA" className="field"><option value="CONTADURIA">Contaduría para firma</option><option value="VERIFICAR_DATOS">Volver a Validar datos con SHyMA</option></select></label>
-        <p className="text-[11px] text-slate-400">Para pasar a Contaduría se revisan los datos, el peso y la trazabilidad. SHyMA debe haber confirmado la clasificación GKN y la bitácora.</p>
+        <label>Después de revisar, enviar a<select name="destino" defaultValue="CONTADURIA" className="field"><option value="CONTADURIA">Firma y sello</option><option value="VERIFICAR_DATOS">Volver a Validar datos con SHyMA</option></select></label>
+        <p className="text-[11px] text-slate-400">Para pasar a Firma y sello se revisan los datos, el peso y la trazabilidad. SHyMA debe haber confirmado la clasificación GKN y la bitácora.</p>
         <button disabled={busy === modal.manifest.id} className="w-full rounded-lg bg-amber-700 px-3 py-2 text-sm font-semibold hover:bg-amber-600 disabled:opacity-50">Guardar revisión y enviar</button>
       </form>}
       {modal.tipo === 'resguardo' && modal.manifest && <form onSubmit={submitUpload(modal.manifest.id, `/api/manifiestos/${modal.manifest.id}/resguardo`)} className="space-y-4">
+        {!modal.manifest.firmas_ust && modal.manifest.documento_manifiesto_nombre && <VisorUST id={modal.manifest.id} adjunto/>}
         {modal.manifest.firmas_ust&&modal.manifest.documento_manifiesto_nombre?<VisorUST id={modal.manifest.id}/>: <label>{modal.manifest.documento_manifiesto_nombre ? `PDF del manifiesto ya cargado: ${modal.manifest.documento_manifiesto_nombre}` : 'PDF final del manifiesto'}<input required={!modal.manifest.documento_manifiesto_nombre} name="documento_manifiesto" type="file" accept="application/pdf,.pdf" className="field" /></label>}
+        <label className="block text-sm"><input type="checkbox" required/> Revisé el PDF final y confirmo que contiene las firmas y el sello correspondientes.</label>
         <button disabled={busy === modal.manifest.id} className="w-full rounded-lg bg-cyan-700 px-3 py-2 text-sm font-semibold hover:bg-cyan-600 disabled:opacity-50">{modal.manifest.documento_manifiesto_nombre ? 'Confirmar resguardo' : 'Guardar en resguardo'}</button>
       </form>}
     </FloatingModal>}
