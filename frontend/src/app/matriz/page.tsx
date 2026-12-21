@@ -74,9 +74,37 @@ type FormTramite = {
   fechaVencimiento: string;
 
   observaciones: string;
+  alcanceGeneral: string;
+  alcanceEspecifico: string;
 
   unidadDuracion: 'anios' | 'meses';
 };
+
+/* STPS reutiliza el catálogo y las observaciones; no requiere columnas nuevas. */
+const LIMITE_OBSERVACIONES = 255;
+const esAreaStps = (area: string) => area.trim().toUpperCase() === 'STPS';
+const PREFIJO_ALCANCE_GENERAL = 'Alcance general: ';
+const PREFIJO_ALCANCE_ESPECIFICO = 'Alcance específico: ';
+
+function serializarObservacionesStps(form: Pick<FormTramite, 'alcanceGeneral' | 'alcanceEspecifico' | 'observaciones'>): string {
+  const general = form.alcanceGeneral.trim().replace(/\s+/g, ' ');
+  const especifico = form.alcanceEspecifico.trim().replace(/\s+/g, ' ');
+  const notas = form.observaciones.trim();
+  return [
+    general && PREFIJO_ALCANCE_GENERAL + general,
+    especifico && PREFIJO_ALCANCE_ESPECIFICO + especifico,
+    notas && 'Notas: ' + notas,
+  ].filter(Boolean).join('\n');
+}
+
+function ultimoAlcanceGeneral(registros: TramiteLegal[], idCatalogo: number): string {
+  return registros
+    .filter(t => t.idTramiteCatalogo === idCatalogo && esAreaStps(t.areaRelacionada))
+    .sort((a, b) => b.fechaExpedicion.localeCompare(a.fechaExpedicion) || Number(b.id) - Number(a.id))
+    .map(t => (t.observaciones ?? '').split('\n')[0].trim())
+    .find(linea => linea.startsWith(PREFIJO_ALCANCE_GENERAL) && linea.length > PREFIJO_ALCANCE_GENERAL.length)
+    ?.slice(PREFIJO_ALCANCE_GENERAL.length).trim() ?? '';
+}
 
 /* =========================================================
    FECHA DE VENCIMIENTO
@@ -519,12 +547,20 @@ export default function MatrizLegalPage() {
     fechaVencimiento: '',
 
     observaciones: '',
+    alcanceGeneral: '',
+    alcanceEspecifico: '',
 
     unidadDuracion:
       'anios',
   });
 
   const areasDisponibles = areasLegales;
+  const formularioStps = esAreaStps(form.areaRelacionada);
+  const catalogoStps = esAreaStps(areasDisponibles.find(area => area.id_Area === nuevoCatalogo.idArea)?.nombre_Area ?? '');
+  const observacionesParaGuardar = formularioStps
+    ? serializarObservacionesStps(form)
+    : form.observaciones.trim();
+  const excesoObservaciones = observacionesParaGuardar.length > LIMITE_OBSERVACIONES;
 
   /* =======================================================
      TRÁMITES DEL ÁREA SELECCIONADA
@@ -1042,6 +1078,8 @@ export default function MatrizLegalPage() {
           ),
 
         observaciones: '',
+        alcanceGeneral: '',
+        alcanceEspecifico: '',
 
         unidadDuracion:
           'anios',
@@ -1077,6 +1115,10 @@ export default function MatrizLegalPage() {
       fechaExpedicion: hoy,
       fechaVencimiento: calcularFechaVencimiento(hoy, 1, 'anios'),
       observaciones: '',
+      alcanceGeneral: esAreaStps(tramite.areaRelacionada)
+        ? ultimoAlcanceGeneral(tramites, tramite.idTramiteCatalogo)
+        : '',
+      alcanceEspecifico: '',
       unidadDuracion: 'anios',
     });
     setCategoriaTramitesAbierta(null);
@@ -1113,6 +1155,8 @@ export default function MatrizLegalPage() {
           areaRelacionada:
             area?.nombre_Area ??
             '',
+          alcanceGeneral: '',
+          alcanceEspecifico: '',
         }),
       );
     };
@@ -1142,6 +1186,8 @@ export default function MatrizLegalPage() {
 
             nombreTramite:
               '',
+            alcanceGeneral: '',
+            alcanceEspecifico: '',
           }),
         );
 
@@ -1163,6 +1209,10 @@ export default function MatrizLegalPage() {
 
           areaRelacionada:
             tramite.nombre_Area,
+          alcanceGeneral: esAreaStps(tramite.nombre_Area)
+            ? ultimoAlcanceGeneral(tramites, tramite.id_Tramite_Catalogo)
+            : '',
+          alcanceEspecifico: '',
         }),
       );
     };
@@ -1174,7 +1224,7 @@ export default function MatrizLegalPage() {
       return;
     }
     if (!nombre) {
-      setErrorCatalogo('Escribe el nombre del trámite.');
+      setErrorCatalogo(catalogoStps ? 'Escribe la identificación de la norma.' : 'Escribe el nombre del trámite.');
       return;
     }
 
@@ -1260,7 +1310,16 @@ export default function MatrizLegalPage() {
         !form.idTramiteCatalogo
       ) {
         alert(
-          'Selecciona un trámite.',
+          formularioStps ? 'Selecciona una norma aplicable.' : 'Selecciona un trámite.',
+        );
+        return;
+      }
+
+      if (excesoObservaciones) {
+        alert(
+          formularioStps
+            ? 'Los alcances y notas juntos no pueden superar 255 caracteres.'
+            : 'Las observaciones no pueden superar 255 caracteres.',
         );
         return;
       }
@@ -1417,7 +1476,7 @@ export default function MatrizLegalPage() {
 
       formData.append(
         'observaciones',
-        form.observaciones.trim(),
+        observacionesParaGuardar,
       );
 
       /*
@@ -1546,7 +1605,7 @@ export default function MatrizLegalPage() {
 
           observaciones:
             dataBackend.observaciones ??
-            form.observaciones,
+            observacionesParaGuardar,
 
           nombreArchivo:
             dataBackend
@@ -2098,13 +2157,17 @@ export default function MatrizLegalPage() {
               <div>
 
                 <h2 className="text-lg font-bold text-slate-800">
-                  {tramiteRenovando ? 'Renovar trámite legal' : 'Nuevo Trámite Legal'}
+                  {formularioStps
+                    ? (tramiteRenovando ? 'Renovar evidencia STPS' : 'Nueva evidencia STPS')
+                    : (tramiteRenovando ? 'Renovar trámite legal' : 'Nuevo Trámite Legal')}
                 </h2>
 
                 <p className="text-[11px] text-slate-500 mt-1">
                   {tramiteRenovando
                     ? <>Nombre y área precargados para renovar <strong>{tramiteRenovando.nombreTramite}</strong>. Completa manualmente los datos de la nueva vigencia y adjunta su documento.</>
-                    : <>El trámite se asociará automáticamente con el catálogo seleccionado.</>}
+                    : formularioStps
+                      ? <>La evidencia se asociará a la norma seleccionada.</>
+                      : <>El trámite se asociará automáticamente con el catálogo seleccionado.</>}
                 </p>
 
               </div>
@@ -2202,11 +2265,12 @@ export default function MatrizLegalPage() {
 
               <div className="col-span-2">
 
-                <label className="font-semibold block mb-1">
-                  Nombre del Trámite
+                <label htmlFor="matriz-tramite-catalogo" className="font-semibold block mb-1">
+                  {formularioStps ? 'Norma aplicable' : 'Nombre del Trámite'}
                 </label>
 
                 <select
+                  id="matriz-tramite-catalogo"
                   value={
                     form.idTramiteCatalogo ||
                     ''
@@ -2231,8 +2295,8 @@ export default function MatrizLegalPage() {
                     {!form.idArea
                       ? 'Primero seleccione un área'
                       : tramitesDisponibles.length === 0
-                        ? 'No hay trámites disponibles'
-                        : 'Seleccione un trámite'}
+                        ? (formularioStps ? 'No hay normas disponibles' : 'No hay trámites disponibles')
+                        : (formularioStps ? 'Seleccione una norma' : 'Seleccione un trámite')}
                   </option>
 
                   {form.idTramiteCatalogo > 0 && !tramitesDisponibles.some(tramite => tramite.id_Tramite_Catalogo === form.idTramiteCatalogo) && (
@@ -2277,6 +2341,47 @@ export default function MatrizLegalPage() {
                 )}
 
               </div>
+
+              {formularioStps && form.idTramiteCatalogo > 0 && (
+                <div className="col-span-2 space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                  <div>
+                    <label htmlFor="matriz-alcance-general" className="mb-1 block font-semibold">
+                      Alcance general de la norma
+                    </label>
+                    <textarea
+                      id="matriz-alcance-general"
+                      rows={2}
+                      maxLength={LIMITE_OBSERVACIONES}
+                      value={form.alcanceGeneral}
+                      onChange={e => setForm(prev => ({ ...prev, alcanceGeneral: e.target.value }))}
+                      disabled={guardando}
+                      className="w-full rounded border bg-white p-2"
+                      placeholder="¿Qué tema o requisito cubre la norma?"
+                    />
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Si existe un alcance general guardado para esta norma, se propone como referencia editable.
+                    </p>
+                  </div>
+                  <div>
+                    <label htmlFor="matriz-alcance-especifico" className="mb-1 block font-semibold">
+                      Alcance específico de la evidencia
+                    </label>
+                    <textarea
+                      id="matriz-alcance-especifico"
+                      rows={2}
+                      maxLength={LIMITE_OBSERVACIONES}
+                      value={form.alcanceEspecifico}
+                      onChange={e => setForm(prev => ({ ...prev, alcanceEspecifico: e.target.value }))}
+                      disabled={guardando}
+                      className="w-full rounded border bg-white p-2"
+                      placeholder="Equipos, áreas, actividades o documentos específicos incluidos"
+                    />
+                  </div>
+                  <p className="text-[11px] text-slate-600">
+                    Ambos alcances se guardan en las observaciones de esta evidencia, no en el catálogo.
+                  </p>
+                </div>
+              )}
 
               {/* =========================================
                   DURACIÓN
@@ -2659,12 +2764,12 @@ export default function MatrizLegalPage() {
               <div className="col-span-2">
 
                 <label className="font-semibold block mb-1">
-                  Observaciones / Notas
+                  {formularioStps ? 'Notas adicionales (opcional)' : 'Observaciones / Notas'}
                 </label>
 
                 <textarea
                   rows={3}
-                  maxLength={255}
+                  maxLength={LIMITE_OBSERVACIONES}
                   value={
                     form.observaciones
                   }
@@ -2681,15 +2786,13 @@ export default function MatrizLegalPage() {
                     guardando
                   }
                   className="w-full border p-2 rounded"
-                  placeholder="Observaciones del trámite..."
+                  placeholder={formularioStps ? 'Notas adicionales sobre la evidencia...' : 'Observaciones del trámite...'}
                 />
 
-                <p className="text-[10px] text-slate-400 text-right mt-1">
-                  {
-                    form.observaciones
-                      .length
-                  }
-                  /255
+                <p aria-live="polite" className={`mt-1 text-right text-[11px] ${excesoObservaciones ? 'font-semibold text-red-700' : 'text-slate-500'}`}>
+                  {formularioStps ? 'Alcances y notas: ' : ''}
+                  {observacionesParaGuardar.length}/{LIMITE_OBSERVACIONES}
+                  {excesoObservaciones && ' · Reduce el texto para poder guardar.'}
                 </p>
 
               </div>
@@ -2726,13 +2829,14 @@ export default function MatrizLegalPage() {
                     guardando ||
                     !form.idArea ||
                     !form.idTramiteCatalogo ||
-                    !archivoSeleccionado
+                    !archivoSeleccionado ||
+                    excesoObservaciones
                   }
                   className="px-4 py-2 bg-emerald-600 text-white rounded font-semibold hover:bg-emerald-700 disabled:bg-slate-300 disabled:cursor-not-allowed"
                 >
                   {guardando
                     ? 'Guardando...'
-                    : 'Guardar Trámite'}
+                    : formularioStps ? 'Guardar Evidencia' : 'Guardar Trámite'}
                 </button>
 
               </div>
@@ -2755,7 +2859,7 @@ export default function MatrizLegalPage() {
             <div className="mb-5 flex items-start justify-between gap-4 border-b pb-3">
               <div>
                 <h2 id="titulo-nuevo-catalogo" className="text-lg font-bold text-slate-900">
-                  Agregar trámite al catálogo
+                  {catalogoStps ? 'Agregar norma al catálogo' : 'Agregar trámite al catálogo'}
                 </h2>
                 <p className="mt-1 text-xs text-slate-500">
                   Registra el nombre y el área. Se buscarán nombres parecidos en todas las áreas antes de guardar.
@@ -2801,7 +2905,7 @@ export default function MatrizLegalPage() {
               </label>
 
               <label className="block text-sm font-semibold text-slate-700">
-                Nombre del trámite
+                {catalogoStps ? 'Norma aplicable' : 'Nombre del trámite'}
                 <input
                   required
                   maxLength={300}
@@ -2813,7 +2917,7 @@ export default function MatrizLegalPage() {
                     setConfirmacionCatalogoPendiente(false);
                     setErrorCatalogo('');
                   }}
-                  placeholder="Escribe el nombre completo del trámite"
+                  placeholder={catalogoStps ? 'Escribe la identificación de la norma' : 'Escribe el nombre completo del trámite'}
                   className="mt-1 w-full rounded border p-2 font-normal"
                 />
                 <span className="mt-1 block text-right text-xs font-normal text-slate-400">
