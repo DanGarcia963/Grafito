@@ -131,6 +131,23 @@ export class ManifiestosService {
     }
   }
 
+  private desglosePesaje(formato: Datos, body: Record<string, unknown>, total: Prisma.Decimal) {
+    const indices = [1,2,3].filter(i => i === 1 || formato['residuo_'+i]);
+    const datos: Datos = {};
+    if (indices.length === 1) return datos;
+    let suma = new Prisma.Decimal(0);
+    for (const i of indices) {
+      const clave = 'pesaje_kg_'+i;
+      const kg = this.decimal(body[clave], 'Peso recibido del residuo '+i)!;
+      if (kg.decimalPlaces() > 4) throw new BadRequestException('Usa hasta cuatro decimales por residuo.');
+      suma = suma.plus(kg);
+      datos[clave] = kg.toString();
+    }
+    if (!suma.eq(total))
+      throw new BadRequestException(`El desglose suma ${suma} kg. Debe coincidir con el pesaje de ${total} kg.`);
+    return datos;
+  }
+
   private fecha(value: unknown, field: string) {
     if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value))
       throw new BadRequestException(`${field} debe ser una fecha válida.`);
@@ -757,9 +774,10 @@ export class ManifiestosService {
       if (esperado && !pesoEnRango(esperado, pesoLlegada))
         throw new BadRequestException('El peso de llegada difiere más de 500 kg del peso del pedido. Usa el flujo de pesaje para revisarlo.');
 
+      const formato = formatoUST(body);
       const numero = await asignarFolio(tx, values.razon_social_generadora, existente?.no_Manifiesto, body);
       const data: Prisma.manifiestosUncheckedCreateInput = {
-        formato_ust: formatoUST(body),
+        formato_ust: { ...formato, ...this.desglosePesaje(formato, body, pesoLlegada) },
         fecha_Expedicion: fecha,
         // Enviar a una etapa no acredita el checklist, la firma ni el resguardo del PDF.
         estado: destino,
@@ -878,6 +896,12 @@ export class ManifiestosService {
       await tx.$queryRaw`SELECT id FROM manifiestos WHERE id = ${id} FOR UPDATE`;
       const current = await this.obtener(tx, id);
       this.exigirEstado(current, 'PESAJE');
+      const formato = { ...((current.formato_ust ?? {}) as Datos) };
+      if (current.es_gkn && body.declarado_gkn != null && body.declarado_gkn !== '') {
+        formato.cantidad_1 = this.decimal(body.declarado_gkn, 'Peso declarado en el manifiesto GKN')!.toString();
+        formato.unidad_1 = 'kg';
+      }
+      const desglose = this.desglosePesaje(formato, body, peso);
       const orden = current.orden_venta_id
         ? await tx.crm_ordenes_venta.findUnique({
             where: { id: current.orden_venta_id },
@@ -892,7 +916,7 @@ export class ManifiestosService {
         data: {
           // Las observaciones de recepción no pueden alterar los campos ya firmados.
           formato_ust: {
-            ...(current.formato_ust as Datos),
+            ...formato, ...desglose,
             ...(typeof body.ust_observaciones === 'string'
               ? { observaciones: this.texto(body.ust_observaciones, 180, 'Observaciones') ?? '' }
               : {}),
@@ -907,7 +931,7 @@ export class ManifiestosService {
         },
       });
       await this.auditar(tx, updated, current.estado, enRango ? 'PESAJE_REGISTRADO' : 'PESAJE_FUERA_DE_RANGO', user, {
-        peso_llegada: peso.toString(),
+        peso_llegada: peso.toString(), ...desglose,
         peso_pedido: esperado?.toString() ?? null,
         tolerancia_kg: 500,
       });
