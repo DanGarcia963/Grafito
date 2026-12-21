@@ -41,5 +41,8 @@ export function declararResiduos(filas: unknown, previo: Datos) {
     formato['cantidad_' + n] = cantidad;
     formato['unidad_' + n] = campo('unidad', 'la unidad');
   }
+  // Un nuevo orden o composición invalida la asignación anterior del pesaje.
+  if (['residuo_2','residuo_3'].some(k=>formato[k]!==previo[k]))
+    for (const i of [1,2,3]) delete formato['pesaje_kg_'+i];
   return { nombre_residuo: principal, formato_ust: formato };
 }

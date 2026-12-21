@@ -103,6 +103,13 @@ test('el generador y el operador firman la misma declaración en PostgreSQL en m
   assert.equal(segundo.estado,'EN_TRANSITO');
   assert.equal(segundo.datos['Residuo 3 y CRETIB'],'');
   assert.equal(await db.manifiesto_eventos.count({where:{manifiesto_id:otro,accion:'RECOLECCION_CONFIRMADA'}}),1);
+  await servicio.recibir(otro,usuario);
+  const pesos={peso_llegada:'950.5',pesaje_kg_1:'700.5',pesaje_kg_2:'250'};
+  await assert.rejects(servicio.pesar(otro,{...pesos,pesaje_kg_2:'251'},undefined,usuario),/desglose/);
+  await servicio.pesar(otro,pesos,undefined,usuario);
+  const pesado=await db.manifiestos.findUniqueOrThrow({where:{id:otro}});
+  assert.equal(pesado.formato_ust.pesaje_kg_1,'700.5');
+  assert.equal(pesado.formato_ust.cantidad_1,'601.5');
   await db.manifiestos.update({where:{id},data:{estado:'CORRECCION_DATOS',peso_llegada:980,fecha_recepcion_almacen:new Date()}});
   await servicio.corregir(id,{destino:'VERIFICAR_DATOS',revisar_residuos:'on',nombre_residuo:'Ignorar',ust_cantidad_1:'1'},usuario);
   const corregido=await leer(id);

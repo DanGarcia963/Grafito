@@ -352,10 +352,23 @@ function ProximoFolio({ siglas }: { siglas: string }) {
   </label>;
 }
 
+function Desglose({datos,primero}:{datos?:Record<string,string>;primero?:string|null}) {
+  if (!datos?.residuo_2 && !datos?.residuo_3) return null;
+  return <fieldset className="grid gap-2 rounded-lg border border-teal-800 p-3">
+    <legend>Desglose del pesaje en kg</legend>
+    <p className="text-xs text-slate-300">La suma debe coincidir con el peso real de llegada.</p>
+    {[1,2,3].map(i=> (i===1 || datos['residuo_'+i]) && <label key={i}>
+      {i===1 ? primero : datos['residuo_'+i]} {datos['cantidad_'+i] && ` · ${datos['cantidad_'+i]} ${datos['unidad_'+i] || ''} declarados`}
+      <input required name={'pesaje_kg_'+i} type="number" step="0.0001" min="0.0001" className="field" defaultValue={datos['pesaje_kg_'+i]}/>
+    </label>)}
+  </fieldset>;
+}
+
 function MetadataInputs({ manifest, catalogs, register, registerProduct, withAssignment = false, allowGknEdit = false, complete = false }: {
   catalogs: Catalogs; registerProduct?: RegisterEntry<Product>; manifest?: Manifest; register?: RegisterEntry<Person>;
   withAssignment?: boolean; allowGknEdit?: boolean; complete?: boolean;
 }) {
+  const [extras, setExtras] = useState<Record<string,string>>({});
   const [generadora, setGeneradora] = useState(manifest?.razon_social_generadora ?? '');
   const [automatico, setAutomatico] = useState(true);
   const [folio, setFolio] = useState('');
@@ -404,7 +417,14 @@ function MetadataInputs({ manifest, catalogs, register, registerProduct, withAss
       })}
     </div>
     <DestinatarioUST datos={catalogs.datos_fijos_ust} />
-    {!manifest?.es_gkn && <CamposUST datos={manifest?.formato_ust} peso={manifest?.peso_pedido} conResiduos={!declaraGenerador}/>}
+    {!manifest?.es_gkn && <div onChange={e=>{
+      const el=e.target;
+      if(complete && el instanceof HTMLInputElement && /^ust_(residuo|cantidad|unidad)_[123]$/.test(el.name))
+        setExtras(prev=>({...prev,[el.name.slice(4)]:el.value.trim()}));
+    }}>
+      <CamposUST datos={manifest?.formato_ust} peso={manifest?.peso_pedido} conResiduos={!declaraGenerador}/>
+      {complete && <Desglose datos={extras} primero="Residuo 1"/>}
+    </div>}
     {!withAssignment && manifest?.firmas_ust && <label className="flex gap-2 text-sm text-teal-200">
       <input type="checkbox" name="revisar_residuos" />
       Solicitar al generador que corrija los residuos y volver a pedir las dos firmas.
@@ -498,6 +518,26 @@ export default function ManifiestosPage() {
   const [manifests, setManifests] = useState<Manifest[]>([]);
   const [expandedCards, setExpandedCards] = useState<Set<number>>(() => new Set());
   const [catalogs, setCatalogs] = useState<Catalogs>({ productos: [], operadores: [], clientes: [], ordenes: [] });
+  const [exportando, setExportando] = useState(false);
+  async function exportarBitacora() {
+    setExportando(true);
+    setError('');
+    try {
+      const [{ libroBitacora }, resultado] = await Promise.all([
+        import('./bitacora'), pedir('/api/manifiestos', undefined, 'GET'),
+      ]);
+      const libro = libroBitacora(resultado.data);
+      const archivo = await libro.xlsx.writeBuffer();
+      const url = URL.createObjectURL(new Blob([archivo], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+      const enlace = document.createElement('a');
+      enlace.href = url;
+      enlace.download = 'Bitacora-residuos-' + new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Mexico_City'}).format(new Date()) + '.xlsx';
+      enlace.click();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+    } catch {
+      setError('No se pudo generar la bitácora. Actualiza el tablero e inténtalo de nuevo.');
+    } finally { setExportando(false); }
+  }
   const [search, setSearch] = useState('');
   const [onlyPending, setOnlyPending] = useState(false);
   const [error, setError] = useState('');
@@ -705,6 +745,10 @@ export default function ManifiestosPage() {
     {area === 'seguridad' && <div className="mb-5 flex flex-wrap gap-3">
       <button type="button" onClick={() => setModal({ tipo: 'crear' })} className="rounded-lg border border-cyan-800 bg-cyan-950/60 px-4 py-3 text-left text-sm font-semibold text-cyan-200 hover:bg-cyan-900/60">+ Crear solicitud para Recolección</button>
       <button type="button" onClick={() => setModal({ tipo: 'completo' })} className="rounded-lg border border-violet-800 bg-violet-950/60 px-4 py-3 text-left text-sm font-semibold text-violet-200 hover:bg-violet-900/60">+ Registrar manifiesto completo</button>
+      <button type="button" disabled={exportando} onClick={exportarBitacora} title="Histórico completo de pesajes confirmados, sin filtros del tablero"
+        className="flex items-center gap-2 rounded-lg border border-emerald-700 bg-emerald-950/60 px-4 py-3 text-sm font-semibold text-emerald-200 hover:bg-emerald-900/60 disabled:opacity-60">
+        <ArrowDownToLine size={17}/>{exportando ? 'Generando Excel…' : 'Bitácora de residuos · Excel'}
+      </button>
       <BotonSimulacion />
     </div>}
 
@@ -879,6 +923,10 @@ export default function ManifiestosPage() {
       </form>}
       {modal.tipo === 'pesaje' && modal.manifest && <form onSubmit={submitUpload(modal.manifest.id, `/api/manifiestos/${modal.manifest.id}/pesaje`)} className="space-y-4">
         <label>Peso real de llegada (kg)<input required name="peso_llegada" type="number" min="0.0001" step="0.0001" defaultValue={modal.manifest.peso_llegada ?? ''} className="field" /></label>
+        {modal.manifest.es_gkn && <label>Peso declarado en el manifiesto GKN (kg)
+          <input required name="declarado_gkn" type="number" min="0.0001" step="0.0001" defaultValue={modal.manifest.formato_ust?.cantidad_1} className="field"/>
+        </label>}
+        <Desglose datos={modal.manifest.formato_ust} primero={modal.manifest.nombre_residuo}/>
         {!modal.manifest.es_gkn&&<label>Observaciones de recepción<input className="field" name="ust_observaciones" maxLength={180} defaultValue={modal.manifest.formato_ust?.observaciones}/></label>}
         <label>Documento de llegada a almacén (PDF)<input name="documento_llegada" type="file" accept="application/pdf,.pdf" className="field" /></label>
         <button disabled={busy === modal.manifest.id} className="w-full rounded-lg bg-amber-700 px-3 py-2 text-sm font-semibold hover:bg-amber-600 disabled:opacity-50">Guardar pesaje</button>
