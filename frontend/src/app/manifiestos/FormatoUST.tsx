@@ -32,16 +32,16 @@ export function CamposUST({datos,peso,conResiduos=true}:{datos?:Record<string,st
     defaultValue={datos?.[k]??(k==='cantidad_1'?peso||'':k==='unidad_1'&&peso?'kg':'')} maxLength={180}/></label>)}</div>
  </details>
 }
-export function VisorUST({id,version}:{id:number;version?:number}){
+export function VisorUST({id,version,adjunto=false}:{id:number;version?:number;adjunto?:boolean}){
  const [url,setUrl]=useState(''),[error,setError]=useState('');
  useEffect(()=>{
   let mounted=true,src='';
-  apiFetch(API_URL+'/api/operador/'+id+(version?'/version/'+version:'/pdf')).then(async r=>{
+  apiFetch(adjunto ? API_URL+'/api/manifiestos/'+id+'/documento/manifiesto' : API_URL+'/api/operador/'+id+(version?'/version/'+version:'/pdf')).then(async r=>{
    if(!r.ok)throw Error('No se pudo abrir el PDF.');
    const blob=await r.blob();if(mounted){src=URL.createObjectURL(blob);setUrl(src);}
   }).catch(()=>{if(mounted)setError('No se pudo abrir el PDF.');});
   return ()=>{mounted=false;if(src)URL.revokeObjectURL(src)};
- },[id,version]);
+ },[id,version,adjunto]);
  return url?<div><a href={url} download={'Manifiesto-UST-'+id+'.pdf'} className="text-teal-300 underline">Descargar PDF</a>
  <iframe src={url} className="mt-2 h-[58vh] w-full rounded" title="Manifiesto UST"/></div>:<p>{error||'Cargando documento…'}</p>
 }

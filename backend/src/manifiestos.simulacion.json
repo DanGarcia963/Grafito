@@ -122,16 +122,16 @@
     },
     "aFirma": {
       "hora": "11:20", "estado": "CONTADURIA", "titulo": "Revisión de Logística", "area": "Logística",
-      "detalle": "Logística confirma los datos y envía a Contaduría para firma. Si requiere otra revisión, puede devolver el expediente a Validar datos."
+      "detalle": "Logística confirma los datos y envía a Firma y sello. Si requiere otra revisión, puede devolver el expediente a Validar datos."
     },
     "firma": {
-      "hora": "11:30", "estado": "RESGUARDO", "titulo": "Firma del destinatario", "area": "Contaduría",
-      "detalle": "Contaduría firma y sella el manifiesto. El PDF final queda listo para que SHyMA confirme el resguardo.",
+      "hora": "11:30", "estado": "RESGUARDO", "titulo": "Firma del destinatario", "area": "SHyMA",
+      "detalle": "SHyMA firma y sella el manifiesto. El PDF final queda listo para que SHyMA confirme el resguardo.",
       "cambios": { "firmado": true }
     },
     "firmaExterna": {
-      "hora": "11:30", "estado": "RESGUARDO", "titulo": "Firma de Contaduría", "area": "Contaduría",
-      "detalle": "Contaduría registra la firma del formato externo. SHyMA recibe el expediente para adjuntar el PDF final.",
+      "hora": "11:30", "estado": "RESGUARDO", "titulo": "Firma del formato externo", "area": "SHyMA",
+      "detalle": "SHyMA registra la firma del formato externo. El PDF final se adjunta por separado en Resguardo.",
       "cambios": { "firmado": true }
     },
     "archivo": {
