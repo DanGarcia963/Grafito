@@ -95,9 +95,9 @@ describe('Destino del manifiesto completo', () => {
     expect(guardar).not.toHaveBeenCalled();
   });
 
-  it('solo permite el registro completo a SHyMA', () => {
+  it.each(['crearCompleto', 'firmar', 'resguardar'] as const)('solo permite %s a SHyMA', accion => {
     const ctx = {
-      getHandler: () => ManifiestosController.prototype.crearCompleto,
+      getHandler: () => ManifiestosController.prototype[accion],
       getClass: () => ManifiestosController,
       switchToHttp: () => ({ getRequest: () => ({ headers: {} }) }),
     } as unknown as ExecutionContext;

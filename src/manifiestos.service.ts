@@ -801,7 +801,7 @@ export class ManifiestosService {
     this.notificar(item.id);
     const mensajes = {
       VERIFICAR_DATOS: 'Manifiesto registrado y enviado a SHyMA para validar los datos.',
-      CONTADURIA: 'Manifiesto registrado y enviado a Contaduría para firma.',
+      CONTADURIA: 'Manifiesto registrado y enviado a Firma y sello.',
       RESGUARDO: 'Manifiesto enviado directamente a Resguardo. Falta confirmar el PDF final.',
     };
     return { success: true, data: item, mensaje: `Folio ${item.no_Manifiesto}. ${mensajes[destino]}` };
@@ -1023,7 +1023,7 @@ export class ManifiestosService {
     const values = this.datos(body);
     const destino = String(body.destino ?? 'CONTADURIA');
     if (!['VERIFICAR_DATOS', 'CONTADURIA'].includes(destino))
-      throw new BadRequestException('El destino debe ser validación SHyMA o Contaduría.');
+      throw new BadRequestException('El destino debe ser validación SHyMA o Firma y sello.');
     const item = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM manifiestos WHERE id = ${id} FOR UPDATE`;
       const current = await this.obtener(tx, id);
@@ -1129,7 +1129,7 @@ export class ManifiestosService {
           tienePesoEsperado: esperado != null,
         }));
         if (pendientes.length)
-          throw new BadRequestException(`No se puede enviar a Contaduría hasta que SHyMA valide: ${pendientes.join('; ')}.`);
+          throw new BadRequestException(`No se puede enviar a Firma y sello hasta que SHyMA valide: ${pendientes.join('; ')}.`);
 
       }
       if (requiereFirmas) {
@@ -1205,8 +1205,8 @@ export class ManifiestosService {
       success: true,
       data: item,
       mensaje: item.estado==='CORRECCION_DATOS'?'Se archivó el PDF anterior. Solicita ambas firmas para la rectificación.':item.estado === 'CONTADURIA'
-        ? 'Datos corregidos; el manifiesto pasó a Contaduría.'
-        : 'Datos corregidos; el manifiesto volvió a validación SHyMA.',
+        ? 'Datos corregidos. El manifiesto pasó a Firma y sello.'
+        : 'Datos corregidos. El manifiesto volvió a validación SHyMA.',
     };
   }
 
@@ -1381,7 +1381,7 @@ export class ManifiestosService {
 
   private exigirEstado(item: manifiestos, expected: string) {
     if (item.estado !== expected)
-      throw new ConflictException(`El manifiesto está en ${item.estado}; la acción requiere ${expected}.`);
+      throw new ConflictException(`El manifiesto está en ${item.estado === 'CONTADURIA' ? 'Firma y sello' : item.estado}. La acción requiere ${expected === 'CONTADURIA' ? 'Firma y sello' : expected}.`);
   }
 
   private validarPdf(file: Archivo | undefined, required = false) {

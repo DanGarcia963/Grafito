@@ -24,7 +24,7 @@ export const ROLES_ETAPA: Record<EtapaManifiesto, string> = {
   PESAJE: 'almacen',
   VERIFICAR_DATOS: 'seguridad',
   CORRECCION_DATOS: 'logistica',
-  CONTADURIA: 'contaduria',
+  CONTADURIA: 'seguridad',
   RESGUARDO: 'seguridad',
 };
 
