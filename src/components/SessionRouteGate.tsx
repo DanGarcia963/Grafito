@@ -16,6 +16,7 @@ export default function SessionRouteGate({ children }: { children: ReactNode }) 
   useEffect(() => {
     const verificarRuta = () => {
       if(sesionActual()?.area==='operador' && pathname!=='/'){setPermitido(false);window.location.replace('/operador/index.html');return;}
+      if(sesionActual()?.area==='irfm' && pathname!=='/' && pathname!=='/irfm'){setPermitido(false);router.replace('/irfm');return;}
       const esOperador = sesionActual()?.area === 'operador_tanques';
       const puedeVer = !esOperador || pathname === '/tanques' || pathname === '/';
       setPermitido(puedeVer);

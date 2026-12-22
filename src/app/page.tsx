@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 import { FormEvent, useState } from 'react';
 import { API_URL, pedir } from '@/utils/api';
 
-type Area = 'operador' | 'produccion' | 'operador_tanques' | 'calidad' | 'id' | 'ventas' | 'crm_admin' | 'seguridad' | 'costos' | 'logistica' | 'almacen' | 'contaduria';
+type Area = 'operador' | 'produccion' | 'operador_tanques' | 'calidad' | 'irfm' | 'id' | 'ventas' | 'crm_admin' | 'seguridad' | 'costos' | 'logistica' | 'almacen' | 'contaduria';
 
 export default function LoginPage() {
 const [area, setArea] = useState<Area>('produccion');
@@ -26,7 +26,7 @@ try {
  }
  localStorage.setItem('sesion',JSON.stringify(sesion));window.dispatchEvent(new Event('sesion-cambiada'));
  if(area==='operador'){localStorage.setItem('operadorApi',API_URL);window.location.assign('/operador/index.html');return;}
- router.push(area === 'seguridad' || area === 'contaduria' ? '/matriz' : area === 'calidad' ? '/calidad' : area === 'produccion' || area === 'operador_tanques' ? '/tanques' : area === 'ventas' || area === 'crm_admin' ? '/ventas-muestras' : area === 'costos' ? '/costos' : area === 'logistica' ? '/logistica-entregas' : area === 'almacen' ? '/manifiestos' : '/investigacion');
+ router.push(area === 'seguridad' || area === 'contaduria' ? '/matriz' : area === 'irfm' ? '/irfm' : area === 'calidad' ? '/calidad' : area === 'produccion' || area === 'operador_tanques' ? '/tanques' : area === 'ventas' || area === 'crm_admin' ? '/ventas-muestras' : area === 'costos' ? '/costos' : area === 'logistica' ? '/logistica-entregas' : area === 'almacen' ? '/manifiestos' : '/investigacion');
 } catch(e){setError(e instanceof Error?e.message:'No se pudo iniciar sesión');}
 
 };
@@ -52,6 +52,7 @@ US Technologies </h1>
       <option value="produccion">Producción · Responsable general</option>
       <option value="operador_tanques">Producción · Operador de tanques Grafito</option>
       <option value="calidad">Muestras · Calidad</option>
+      <option value="irfm">IRFM · Laboratorio de análisis</option>
       <option value="id">I+D · Análisis de muestras</option>
       <option value="ventas">Ventas · CRM de muestras I+D</option>
       <option value="crm_admin">Administrador · CRM global</option>
