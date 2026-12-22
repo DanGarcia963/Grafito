@@ -1,3 +1,4 @@
+import { IrfmModule } from './irfm/irfm.module';
 import { PortalClienteModule } from './portal-cliente/portal-cliente.module';
 import { CostosModule } from './costos/costos.module';
 import { SeguridadModule } from './seguridad/seguridad.module';
@@ -20,7 +21,7 @@ import { redisConnection } from './config/runtime';
 
 const queueEnabled = process.env.REDIS_ENABLED === 'true';
 @Module({
-  imports: [PortalClienteModule, SeguridadModule, KpisModule, PrismaModule, AuthModule, CostosModule, TrazabilidadModule, InvestigacionModule,
+  imports: [IrfmModule, PortalClienteModule, SeguridadModule, KpisModule, PrismaModule, AuthModule, CostosModule, TrazabilidadModule, InvestigacionModule,
     VentasModule, ProductionModule, CalidadModule, ManifiestosModule, LogisticaModule,
     ...(queueEnabled ? [BullModule.forRoot({ connection: redisConnection() }),
       BullModule.registerQueue({ name: 'cola-lotes' })] : []),

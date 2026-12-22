@@ -337,6 +337,7 @@ model movimientos_inventario {
 }
 
 model muestras {
+  solicitudes_irfm irfm_muestras[]
   id_Muestra                               Int                        @id @default(autoincrement())
   no_Muestra                               String?                    @db.VarChar(50)
   fecha_Toma                               DateTime                   @db.Date
@@ -498,6 +499,9 @@ model parametros_laboratorio {
 }
 
 model personas {
+  irfm_como_cliente irfm_muestras[] @relation("irfm_cliente")
+  irfm_como_vendedor irfm_muestras[] @relation("irfm_vendedor")
+  irfm_como_solicitante irfm_muestras[] @relation("irfm_solicitante")
   ordenes_produccion_propietario ordenes_produccion[] @relation("op_propietario")
   id_Persona                                                             Int                        @id @default(autoincrement())
   codigo                                                                 String?                    @db.VarChar(50)
@@ -2027,4 +2031,84 @@ enum pago_venta_estado {
   PENDIENTE_VERIFICACION
   CONFIRMADO
   ANULADO
+}
+
+model irfm_consecutivos {
+  codigo_cliente String @id @db.VarChar(3)
+  ultimo Int
+}
+model irfm_catalogo_analisis {
+  id Int @id @default(autoincrement())
+  nombre String @db.VarChar(180)
+  metodo String? @db.VarChar(100)
+  estandar_segundos Int?
+  version Int @default(1)
+  activo Boolean @default(true)
+  ejecuciones irfm_ejecuciones[]
+}
+model irfm_muestras {
+  id Int @id @default(autoincrement())
+  no_muestra String @unique @db.VarChar(50)
+  consecutivo Int
+  codigo_cliente String @db.VarChar(3)
+  codigo_solicitante String @db.VarChar(3)
+  cliente_id Int
+  cliente_nombre String @db.VarChar(150)
+  vendedor_id Int?
+  vendedor_nombre String? @db.VarChar(150)
+  solicitante_id Int
+  solicitante_usuario String @db.VarChar(150)
+  origen String @db.VarChar(10)
+  muestra_id_origen Int?
+  marca String @db.VarChar(4)
+  tipo_aceite String @db.VarChar(200)
+  lote String @db.VarChar(100)
+  unidad_operativa String? @db.VarChar(150)
+  oilview String? @db.VarChar(100)
+  prioridad String @db.VarChar(1)
+  estado String @default("SOLICITADA") @db.VarChar(24)
+  cobrable Boolean @default(false)
+  importe Decimal? @db.Decimal(14,2)
+  moneda String? @db.VarChar(3)
+  id_laboratorio String? @db.VarChar(100)
+  observaciones String? @db.Text
+  observaciones_irfm String? @db.Text
+  disposicion String? @db.VarChar(150)
+  registrado_en DateTime @default(now()) @db.Timestamptz(6)
+  recibido_en DateTime? @db.Timestamptz(6)
+  liberado_en DateTime? @db.Timestamptz(6)
+  cancelado_en DateTime? @db.Timestamptz(6)
+  motivo_cancelacion String? @db.Text
+  solicitud_token String? @db.VarChar(64)
+  cliente personas @relation("irfm_cliente",fields:[cliente_id],references:[id_Persona],onDelete:Restrict,onUpdate:NoAction)
+  vendedor personas? @relation("irfm_vendedor",fields:[vendedor_id],references:[id_Persona],onDelete:Restrict,onUpdate:NoAction)
+  solicitante personas @relation("irfm_solicitante",fields:[solicitante_id],references:[id_Persona],onDelete:Restrict,onUpdate:NoAction)
+  muestra_origen muestras? @relation(fields:[muestra_id_origen],references:[id_Muestra],onDelete:Restrict,onUpdate:NoAction)
+  ejecuciones irfm_ejecuciones[]
+  @@unique([codigo_cliente, consecutivo])
+  @@unique([solicitante_id, solicitud_token])
+  @@index([cliente_id, registrado_en], map:"irfm_cliente_idx")
+  @@index([vendedor_id, registrado_en], map:"irfm_vendedor_idx")
+  @@index([muestra_id_origen], map:"irfm_origen_idx")
+  @@index([solicitante_id], map:"irfm_solicitante_idx")
+}
+model irfm_ejecuciones {
+  id Int @id @default(autoincrement())
+  muestra_id Int
+  analisis_id Int
+  nombre String @db.VarChar(180)
+  metodo String? @db.VarChar(100)
+  estandar_segundos Int?
+  estandar_version Int
+  orden Int
+  inicio DateTime? @db.Timestamptz(6)
+  fin DateTime? @db.Timestamptz(6)
+  inicio_por String? @db.VarChar(150)
+  fin_por String? @db.VarChar(150)
+  observaciones String? @db.Text
+  muestra irfm_muestras @relation(fields:[muestra_id],references:[id],onDelete:Restrict,onUpdate:NoAction)
+  analisis irfm_catalogo_analisis @relation(fields:[analisis_id],references:[id],onDelete:Restrict,onUpdate:NoAction)
+  @@unique([muestra_id, analisis_id])
+  @@unique([muestra_id, orden])
+  @@index([analisis_id], map:"irfm_ejecucion_analisis_idx")
 }

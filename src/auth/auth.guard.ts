@@ -15,6 +15,7 @@ export class AuthGuard implements CanActivate {
   if(req.usuario.area==='cliente' && (!areas || !areas.includes('cliente')))throw new ForbiddenException('Acceso exclusivo para personal interno.');
   // El operador de tanques nunca hereda endpoints internos sin autorización explícita.
   if(req.usuario.area==='operador_tanques' && (!areas || !areas.includes('operador_tanques')))throw new ForbiddenException('El operador de tanques no tiene acceso a este módulo.');
+  if(req.usuario.area==='irfm' && !areas?.includes('irfm') && !['/api/auth/salir','/api/auth/sesion'].includes(req.path))throw new ForbiddenException('Acceso exclusivo al módulo IRFM.');
   if(areas&&!areas.includes(req.usuario.area))throw new ForbiddenException('Tu área no tiene acceso a esta operación.');
   return true;
  }
