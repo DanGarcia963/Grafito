@@ -226,6 +226,8 @@ const CalidadMuestrasScreen: React.FC = () => {
   const [muestraCertificadoActiva, setMuestraCertificadoActiva] = useState<any>(null);
   const [errorCertificado, setErrorCertificado] = useState('');
   const [busqueda, setBusqueda] = useState('');
+  const [focoLaboratorio,setFocoLaboratorio]=useState<number|null>(null);
+  useEffect(()=>{const valor=Number(new URLSearchParams(window.location.search).get('muestra'));if(Number.isSafeInteger(valor)&&valor>0)setFocoLaboratorio(valor);},[]);
   const [filtroEstado, setFiltroEstado] = useState<string>('TODOS'); // Cambiado a TODOS por defecto
   const [filtroCategoriaBitacora, setFiltroCategoriaBitacora] = useState('PREPROCESO');
   const [busquedaBitacora, setBusquedaBitacora] = useState('');
@@ -998,7 +1000,7 @@ const guardarResultados = async (e: React.FormEvent) => {
 
     const coincideEstado = filtroEstado === 'TODOS' || estado.toUpperCase() === filtroEstado.toUpperCase();
 
-    return coincideBusqueda && coincideEstado;
+    return coincideBusqueda && coincideEstado && (focoLaboratorio===null || Number(getMuestraData(m).id)===focoLaboratorio);
   });
 
   const categoriasBaseBitacora = [
@@ -1491,6 +1493,7 @@ return (
           </div>
         </div>
 
+        {focoLaboratorio!==null&&<div className="flex items-center gap-3 text-sm text-cyan-400"><span>Muestra seleccionada desde Mi laboratorio: #{focoLaboratorio}</span><button type="button" className="underline" onClick={()=>setFocoLaboratorio(null)}>Mostrar todas</button></div>}
         {/* Grid de Tarjetas de Muestras */}
         {loadingMuestras ? (
           <div className="p-12 text-center text-slate-400">
@@ -1524,7 +1527,7 @@ return (
                     <div className="flex items-start justify-between gap-2 mb-4">
                       <div>
                         <span className="text-xs font-semibold text-cyan-400 uppercase tracking-wide">
-                          Muestra #{data.id}
+                          Muestra #{data.id} · Prioridad {muestra.prioridad_laboratorio || 'B'}
                         </span>
                         <h3 className="text-lg font-bold text-white tracking-tight">
                           {data.codigo}
@@ -2685,3 +2688,4 @@ return (
 };
 
 export default CalidadMuestrasScreen;
+

@@ -3,6 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { FormEvent, useState } from 'react';
 import { API_URL, pedir } from '@/utils/api';
+import { tieneLaboratorio } from '@/utils/areas';
 
 type Area = 'operador' | 'produccion' | 'operador_tanques' | 'calidad' | 'irfm' | 'id' | 'ventas' | 'crm_admin' | 'seguridad' | 'costos' | 'logistica' | 'almacen' | 'contaduria';
 
@@ -26,6 +27,7 @@ try {
  }
  localStorage.setItem('sesion',JSON.stringify(sesion));window.dispatchEvent(new Event('sesion-cambiada'));
  if(area==='operador'){localStorage.setItem('operadorApi',API_URL);window.location.assign('/operador/index.html');return;}
+ if(tieneLaboratorio(sesion)){router.push('/laboratorio');return;}
  router.push(area === 'seguridad' || area === 'contaduria' ? '/matriz' : area === 'irfm' ? '/irfm' : area === 'calidad' ? '/calidad' : area === 'produccion' || area === 'operador_tanques' ? '/tanques' : area === 'ventas' || area === 'crm_admin' ? '/ventas-muestras' : area === 'costos' ? '/costos' : area === 'logistica' ? '/logistica-entregas' : area === 'almacen' ? '/manifiestos' : '/investigacion');
 } catch(e){setError(e instanceof Error?e.message:'No se pudo iniciar sesión');}
 
@@ -109,3 +111,4 @@ US Technologies </h1>
 
 );
 }
+
