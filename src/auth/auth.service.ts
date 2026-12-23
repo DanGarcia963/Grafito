@@ -1,7 +1,9 @@
-import { Injectable, UnauthorizedException, ServiceUnavailableException } from '@nestjs/common';
+import { Injectable, UnauthorizedException, ForbiddenException, ServiceUnavailableException } from '@nestjs/common';
 import { randomBytes, scryptSync, timingSafeEqual } from 'crypto';
 export type Area = 'operador' | 'produccion' | 'operador_tanques' | 'calidad' | 'irfm' | 'id' | 'ventas' | 'crm_admin' | 'seguridad' | 'costos' | 'logistica' | 'almacen' | 'contaduria' | 'cliente';
-export type Usuario = { usuario: string; area: Area; personaId: number; expira: number };
+export const AREAS: readonly Area[] = ['operador','calidad','irfm','id','ventas','crm_admin','produccion','operador_tanques','seguridad','costos','logistica','almacen','contaduria','cliente'];
+export type Usuario = { usuario: string; area: Area; personaId: number; expira: number; areas?: Area[] };
+
 @Injectable()
 export class AuthService {
  private readonly sesiones = new Map<string, Usuario>();
@@ -37,7 +39,7 @@ export class AuthService {
   if(!Number.isSafeInteger(cuenta.personaId)||cuenta.personaId<=0)throw new ServiceUnavailableException('La cuenta no tiene una persona asignada.');
   // El área de cliente se asocia exclusivamente con su personaId de CLIENTE.
   // Nunca aceptar el cliente desde el navegador como límite de autorización.
-  const sesion:Usuario={usuario:cuenta.usuario,area:body.area,personaId:cuenta.personaId,expira:ahora+8*60*60*1000};
+  const sesion:Usuario={usuario:cuenta.usuario,area:body.area,personaId:cuenta.personaId,expira:ahora+8*60*60*1000,areas:AREAS.filter(a=>cuenta.areas.includes(a)&&(body.area==='cliente'?a==='cliente':a!=='cliente'))};
   return sesion;
  }
  private crearSesion(sesion:Usuario,clave:string){
@@ -49,5 +51,21 @@ export class AuthService {
   if(!sesion || sesion.expira<=Date.now())throw new UnauthorizedException('Inicia sesión nuevamente.');
   return sesion;
  }
+ async cambiarArea(token:string, destino:unknown, operadorActivo:(id:number)=>Promise<boolean>){
+  const actual=this.verificar(token);
+  const area=AREAS.find(a=>a===destino);
+  if(!area||area==='cliente'||actual.area==='cliente'||!actual.areas?.includes(area))
+   throw new ForbiddenException('Área no autorizada para esta cuenta.');
+  if(area==='operador'&&!await operadorActivo(actual.personaId))
+   throw new ForbiddenException('Operador no disponible o inactivo.');
+  // Comprobar de nuevo tras la consulta asíncrona y rotar el token sin ampliar su vigencia.
+  this.verificar(token);
+  const nuevo=randomBytes(32).toString('hex');
+  const sesion={...actual,area};
+  this.sesiones.set(nuevo,sesion);
+  this.sesiones.delete(token);
+  return {success:true,token:nuevo,...sesion};
+ }
  salir(token:string){this.sesiones.delete(token);return {success:true};}
 }
+

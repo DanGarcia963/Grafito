@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { createHash } from 'crypto';
 import { PrismaService } from '../prisma.service';
 import { Usuario } from '../auth/auth.service';
 import { TrazabilidadService } from '../trazabilidad/trazabilidad.service';
@@ -64,8 +65,8 @@ export class IrfmService {
   if(new Set(ids).size!==ids.length)throw new BadRequestException('Hay análisis duplicados.');
   const origen=u.area==='id'?'ID':u.area==='ventas'?'VENTAS':'IRFM';
   const token=texto(body.solicitud_token,64,true)!;
-  const marca=body.marca??(origen==='IRFM'?'IRFM':'UST');
-  if(!['UST','IRFM'].includes(marca))throw new BadRequestException('Marca inválida.');
+  // UST significa exclusivamente muestras de Calidad; toda solicitud de este módulo es IRFM.
+  const marca='IRFM';
   const row=await this.prisma.$transaction(async tx=>{
    // Reintentos del mismo formulario no crean dobles folios.
    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${'irfm:'+u.personaId+':'+token}))::text`;
@@ -127,6 +128,38 @@ export class IrfmService {
   ]);
   return {success:true,data:{...m,tramos,eventos}};
  }
+ async reportesPdf(id:number,u:Usuario){
+  const m=await this.muestra(this.prisma,id,u);
+  if(u.area!=='irfm'&&m.estado!=='LIBERADA')return {success:true,data:[]};
+  const data=await this.prisma.$queryRaw<any[]>`SELECT id,version,nombre,tamano,sha256,subido_en,subido_por FROM public.irfm_reportes_pdf WHERE muestra_id=${id} ORDER BY version DESC`;
+  return {success:true,data};
+ }
+ async subirReportePdf(id:number,archivo:{buffer:Buffer;originalname:string;mimetype:string}|undefined,u:Usuario){
+  if(u.area!=='irfm')throw new NotFoundException('Solicitud no encontrada.');
+  const b=archivo?.buffer;
+  if(!archivo||!b||archivo.mimetype!=='application/pdf'||b.length>10*1024*1024||b.subarray(0,5).toString()!=='%PDF-'||!b.subarray(Math.max(0,b.length-2048)).includes(Buffer.from('%%EOF')))throw new BadRequestException('Adjunta un PDF válido de hasta 10 MB.');
+  const nombre=(archivo.originalname.split(/[\\/]/).pop()||'resultados.pdf').replace(/[\x00-\x1f\x7f]/g,'').slice(0,200);
+  const sha256=createHash('sha256').update(b).digest('hex');
+  const data=await this.prisma.$transaction(async tx=>{
+   const m=await this.bloquear(tx,id,u);
+   if(m.estado==='CANCELADA')throw new ConflictException('La solicitud está cancelada.');
+   const [previo]=await tx.$queryRaw<any[]>`SELECT id,version,nombre,tamano,sha256,subido_en,subido_por FROM public.irfm_reportes_pdf WHERE muestra_id=${id} ORDER BY version DESC LIMIT 1`;
+   if(previo?.sha256===sha256)return previo;
+   const version=(previo?.version??0)+1;
+   const [creado]=await tx.$queryRaw<any[]>`INSERT INTO public.irfm_reportes_pdf(muestra_id,version,nombre,contenido,sha256,tamano,subido_por,persona_id)
+    VALUES (${id},${version},${nombre},${b},${sha256},${b.length},${u.usuario},${u.personaId})
+    RETURNING id,version,nombre,tamano,sha256,subido_en,subido_por`;
+   await this.evento(tx,id,u,'REPORTE_PDF_CARGADO',{documento_id:creado.id,version,nombre,sha256});
+   return creado;
+  });this.avisar();return {success:true,data};
+ }
+ async descargarReportePdf(id:number,documentoId:number,u:Usuario){
+  const m=await this.muestra(this.prisma,id,u);
+  if(u.area!=='irfm'&&m.estado!=='LIBERADA')throw new NotFoundException('Reporte no disponible.');
+  const [doc]=await this.prisma.$queryRaw<{nombre:string;contenido:Uint8Array}[]>`SELECT nombre,contenido FROM public.irfm_reportes_pdf WHERE muestra_id=${id} AND id=${documentoId}`;
+  if(!doc)throw new NotFoundException('Reporte no encontrado.');
+  return {nombre:doc.nombre,buffer:Buffer.from(doc.contenido)};
+ }
  async actualizar(id:number,accion:string,body:any,u:Usuario){
   try{
    const data=await this.prisma.$transaction(async tx=>{
@@ -186,3 +219,4 @@ export class IrfmService {
   return {success:true,data,total,pagina};
  }
 }
+

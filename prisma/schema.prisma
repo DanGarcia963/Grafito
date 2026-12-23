@@ -337,6 +337,8 @@ model movimientos_inventario {
 }
 
 model muestras {
+  prioridad_laboratorio String @default("B") @db.VarChar(1)
+  registrado_laboratorio_en DateTime @default(now()) @db.Timestamptz(6)
   solicitudes_irfm irfm_muestras[]
   id_Muestra                               Int                        @id @default(autoincrement())
   no_Muestra                               String?                    @db.VarChar(50)
@@ -2112,3 +2114,4 @@ model irfm_ejecuciones {
   @@unique([muestra_id, orden])
   @@index([analisis_id], map:"irfm_ejecucion_analisis_idx")
 }
+

@@ -9,6 +9,7 @@ const { PrismaClient } = require('@prisma/client');
 const { IrfmService } = require('../dist/irfm/irfm.service');
 const { TrazabilidadService } = require('../dist/trazabilidad/trazabilidad.service');
 const { AuthService } = require('../dist/auth/auth.service');
+const { LaboratorioService } = require('../dist/laboratorio/laboratorio.service');
 const { randomBytes, scryptSync } = require('node:crypto');
 test('IRFM: migración, FIFO, folios, acceso, catálogo, I+D, tiempos y liberación', async () => {
  const sql=process.env.IRFM_TEST_BASE?readFileSync(process.env.IRFM_TEST_BASE,'utf8'):execFileSync(process.execPath,['node_modules/prisma/build/index.js','migrate','diff','--from-empty','--to-schema-datamodel','prisma/schema.prisma','--script'],{encoding:'utf8',env:{...process.env,DIRECT_URL:'postgresql://test:test@localhost/test',DATABASE_URL:'postgresql://test:test@localhost/test'},maxBuffer:5*1024*1024});
@@ -18,6 +19,8 @@ test('IRFM: migración, FIFO, folios, acceso, catálogo, I+D, tiempos y liberaci
  // Si se generó el esquema actual, sustituir exclusivamente las tablas IRFM de esta BD temporal por la migración real.
  await pg.exec('DROP TABLE IF EXISTS irfm_ejecuciones,irfm_muestras,irfm_catalogo_analisis,irfm_consecutivos; CREATE ROLE anon; CREATE ROLE authenticated;');
  await pg.exec(readFileSync('supabase/migrations/20261222163000_modulo_irfm.sql','utf8'));
+ await pg.exec('ALTER TABLE muestras DROP COLUMN IF EXISTS prioridad_laboratorio, DROP COLUMN IF EXISTS registrado_laboratorio_en');
+ await pg.exec(readFileSync('supabase/migrations/20261223143000_laboratorio_integrado.sql','utf8'));
  // PGlite adapter returns PostgreSQL timestamptz text, normalize to RFC3339
  // at test-driver boundary; production Prisma uses the native connector.
  const factory=new PrismaPGlite(pg), connect=factory.connect.bind(factory);
@@ -28,6 +31,7 @@ test('IRFM: migración, FIFO, folios, acceso, catálogo, I+D, tiempos y liberaci
  factory.connect=async()=>wrap(await connect());
  const p=new PrismaClient({adapter:factory});
  const service=new IrfmService(p,new TrazabilidadService(p),{notificar(){}});
+ const integrado=new LaboratorioService(p,new TrazabilidadService(p),{notificar(){}},service);
  try{
   const [elena,mauricio,lab,idi,kim,gkn]=await (async()=>{const arr=[];for(const [nombre,tipo_persona] of [['Elena','VENDEDOR'],['Mauricio','VENDEDOR'],['Laboratorio','LABORATORISTA'],['Investigacion','LABORATORISTA'],['KIMEX','CLIENTE'],['GKN','CLIENTE']])arr.push(await p.personas.create({data:{nombre,tipo_persona}}));return arr;})();
   const u=(persona,area)=>({usuario:persona.nombre,personaId:persona.id_Persona,area});
@@ -50,6 +54,25 @@ test('IRFM: migración, FIFO, folios, acceso, catálogo, I+D, tiempos y liberaci
   assert.equal(interna.no_muestra,'003-KIM-IDI-B'); assert.equal(interna.vendedor_id,elena.id_Persona);
   assert.equal((await service.detalle(interna.id,i)).data.muestra_origen.no_Muestra,'ID-ORIGINAL');
   assert.equal((await p.muestras.findUnique({where:{id_Muestra:origen.id_Muestra}})).estado_Muestra,'PENDIENTE');
+  const calidad=await p.muestras.create({data:{producto_id:producto.id_Produc_Mater,fecha_Toma:new Date(),area_Muestra:'CALIDAD',no_Muestra:'UST-ORIGINAL',prioridad_laboratorio:'A',registrado_laboratorio_en:new Date('2020-01-01T00:00:00Z')}});
+  const dual={...l,areas:['calidad','irfm']};
+  await assert.rejects(integrado.cola({},l));await assert.rejects(integrado.cola({},e));
+  const cola=await integrado.cola({},dual);
+  assert.equal(cola.data[0].folio,'UST-ORIGINAL');assert.equal(cola.data.filter(x=>x.origen==='UST').length,1);
+  assert(!cola.data.some(x=>x.origen==='UST'&&x.id===origen.id_Muestra));
+  await integrado.prioridad('UST',calidad.id_Muestra,{prioridad:'C',motivo:'Ajuste de carga'},dual);
+  assert.equal((await p.muestras.findUnique({where:{id_Muestra:calidad.id_Muestra}})).prioridad_laboratorio,'C');
+  assert.equal((await p.muestras.findUnique({where:{id_Muestra:calidad.id_Muestra}})).estado_Muestra,'PENDIENTE');
+  assert.equal((await integrado.cola({origen:'UST',prioridad:'C'},dual)).total,1);
+  assert.equal((await integrado.tiemposMuestra('UST',calidad.id_Muestra,dual)).eventos[0].accion,'PRIORIDAD_CAMBIADA');
+  const doc={buffer:Buffer.from('%PDF-1.4\n%%EOF'),originalname:'reporte.pdf',mimetype:'application/pdf'};
+  await assert.rejects(service.subirReportePdf(c.id,doc,e));
+  const pdf1=(await service.subirReportePdf(c.id,doc,l)).data;
+  const pdf2=(await service.subirReportePdf(c.id,{...doc,buffer:Buffer.from('%PDF-1.4\nVERSION 2\n%%EOF')},l)).data;
+  assert.equal(pdf2.version,2);assert.equal((await service.subirReportePdf(c.id,{...doc,buffer:Buffer.from('%PDF-1.4\nVERSION 2\n%%EOF')},l)).data.id,pdf2.id);
+  assert.equal((await service.reportesPdf(c.id,m)).data.length,0);
+  await assert.rejects(service.descargarReportePdf(c.id,pdf1.id,m));
+  await assert.rejects(service.descargarReportePdf(c.id,pdf1.id,e));
   await service.actualizar(c.id,'recibir',{id_laboratorio:'LAB-001'},l);
   await assert.rejects(service.actualizar(d.id,'recibir',{id_laboratorio:'lab-001'},l));
   await assert.rejects(service.actualizar(c.id,'liberar',{},l));
@@ -58,7 +81,7 @@ test('IRFM: migración, FIFO, folios, acceso, catálogo, I+D, tiempos y liberaci
   assert.equal((await service.detalle(c.id,l)).data.estado,'LISTA_LIBERACION');
   await service.actualizar(c.id,'liberar',{observaciones:'Listo'},l);
   const fin=(await service.detalle(c.id,l)).data;
-  assert.equal(fin.estado,'LIBERADA');assert(fin.liberado_en);assert(fin.tramos.every(t=>t.fin));
+  assert.equal(fin.estado,'LIBERADA');assert.equal((await service.reportesPdf(c.id,m)).data.length,2);assert.deepEqual((await service.descargarReportePdf(c.id,pdf1.id,m)).buffer,doc.buffer);await assert.rejects(service.descargarReportePdf(c.id,pdf1.id,e));assert(fin.liberado_en);assert(fin.tramos.every(t=>t.fin));
   assert.deepEqual(fin.tramos.map(t=>t.etapa),['SOLICITADA','RECIBIDA','EN_ANALISIS','LISTA_LIBERACION']);
   assert.equal((await service.listar(l,{historial:'true'})).data[0].id,c.id);
   await service.actualizar(a.id,'prioridad',{prioridad:'A',motivo:'Cambio de criticidad'},l);
@@ -70,7 +93,8 @@ test('IRFM: migración, FIFO, folios, acceso, catálogo, I+D, tiempos y liberaci
   const [sec]=await pg.query("select relrowsecurity, has_table_privilege('anon','public.irfm_muestras','SELECT') as anon_lee from pg_class where relname='irfm_muestras'").then(x=>x.rows);
   assert(sec.relrowsecurity);assert.equal(sec.anon_lee,false);
   const salt=randomBytes(16).toString('hex'), password='test-secret-not-real';const old=process.env.UST_USUARIOS_JSON;
-  try{process.env.UST_USUARIOS_JSON=JSON.stringify([{usuario:'lab',personaId:lab.id_Persona,areas:['irfm'],salt,hash:scryptSync(password,salt,64).toString('hex')}]);const auth=new AuthService();assert.equal(auth.login({usuario:'lab',password,area:'irfm'},'test').area,'irfm');}
+  try{process.env.UST_USUARIOS_JSON=JSON.stringify([{usuario:'lab',personaId:lab.id_Persona,areas:['irfm','calidad'],salt,hash:scryptSync(password,salt,64).toString('hex')}]);const auth=new AuthService();const sesion=auth.login({usuario:'lab',password,area:'irfm'},'test');assert.deepEqual(sesion.areas,['calidad','irfm']);await assert.rejects(auth.cambiarArea(sesion.token,'ventas',async()=>true));const nueva=await auth.cambiarArea(sesion.token,'calidad',async()=>false);assert.equal(nueva.area,'calidad');assert.equal(nueva.expira,sesion.expira);assert.throws(()=>auth.verificar(sesion.token));assert.equal(auth.verificar(nueva.token).area,'calidad');}
   finally{if(old===undefined)delete process.env.UST_USUARIOS_JSON;else process.env.UST_USUARIOS_JSON=old;}
  }finally{await p.$disconnect();await pg.close();}
 });
+
