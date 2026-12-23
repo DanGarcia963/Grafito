@@ -1,11 +1,11 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { createHash } from 'crypto';
 import { PrismaService } from '../prisma.service';
 import { Usuario } from '../auth/auth.service';
 import { TrazabilidadService } from '../trazabilidad/trazabilidad.service';
 import { EventsGateway } from '../events.gateway';
-import { cobro, estadosFinales, folio, idValido, prefijo, prioridadValida, texto } from './irfm.logic';
+import { cantidadMuestra, cobro, estadosFinales, folio, idValido, prefijo, prioridadValida, texto } from './irfm.logic';
 
 const incluir = { ejecuciones: { orderBy:{orden:'asc' as const} }, muestra_origen:{select:{id_Muestra:true,no_Muestra:true}} } satisfies Prisma.irfm_muestrasInclude;
 type Row = Prisma.irfm_muestrasGetPayload<{include:typeof incluir}>;
@@ -72,6 +72,8 @@ export class IrfmService {
    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${'irfm:'+u.personaId+':'+token}))::text`;
    const existente=await tx.irfm_muestras.findFirst({where:{solicitante_id:u.personaId,solicitud_token:token,...this.scope(u)},include:incluir});
    if(existente)return existente;
+   // Compatibilidad con clientes anteriores: ausencia de ambos campos se registra como sin dato.
+   const cantidad=cantidadMuestra(body);
    const solicitante=await tx.personas.findFirst({where:{id_Persona:u.personaId,estatus:'ACTIVO'},select:{nombre:true}});
    if(!solicitante)throw new BadRequestException('Solicitante no activo.');
    let clienteId:number, vendedorId:number|null=null, vendedorNombre:string|null=null, tipoAceite:string, origenId:number|null=null;
@@ -96,11 +98,11 @@ export class IrfmService {
     no_muestra:folio(contador.ultimo,codigo_cliente,codigo_solicitante,prioridad),consecutivo:contador.ultimo,codigo_cliente,codigo_solicitante,
     cliente_id:clienteId,cliente_nombre:cliente.nombre,vendedor_id:vendedorId,vendedor_nombre:vendedorNombre,solicitante_id:u.personaId,solicitante_usuario:u.usuario,
     origen,muestra_id_origen:origenId,marca,tipo_aceite:tipoAceite,lote:texto(body.lote,100,true)!,
-    unidad_operativa:texto(body.unidad_operativa,150),oilview:texto(body.oilview,100),prioridad,...precio,observaciones:texto(body.observaciones,4000),
+    unidad_operativa:texto(body.unidad_operativa,150),oilview:texto(body.oilview,100),prioridad,...cantidad,...precio,observaciones:texto(body.observaciones,4000),
     solicitud_token:token, ejecuciones:{create:ids.map((id,i)=>{const p=analisis.find(x=>x.id===id)!;return {analisis_id:id,nombre:p.nombre,metodo:p.metodo,estandar_segundos:p.estandar_segundos,estandar_version:p.version,orden:i+1};})}
    },include:incluir});
    await this.tiempos.transicion(tx,this.ctx(m.id),'SOLICITADA');
-   await this.evento(tx,m.id,u,'REGISTRADA',{origen,folio:m.no_muestra,prioridad,analisis:ids,muestra_id_origen:origenId});
+   await this.evento(tx,m.id,u,'REGISTRADA',{origen,folio:m.no_muestra,prioridad,analisis:ids,muestra_id_origen:origenId,...cantidad});
    return m;
   });this.avisar();return {success:true,data:row};
  }
@@ -175,6 +177,11 @@ export class IrfmService {
      const nuevo=folio(m.consecutivo,m.codigo_cliente,m.codigo_solicitante,p);
      await tx.irfm_muestras.update({where:{id},data:{prioridad:p,no_muestra:nuevo}});
      await this.evento(tx,id,u,'PRIORIDAD_CAMBIADA',{anterior:m.prioridad,actual:p,folio_anterior:m.no_muestra,folio_nuevo:nuevo,motivo});
+    }else if(accion==='cantidad'){
+     if(u.area!=='irfm')throw new ForbiddenException('Solo IRFM puede modificar la cantidad.');
+     const cantidad=cantidadMuestra(body,true),motivo=texto(body.motivo,1000,true);
+     await tx.irfm_muestras.update({where:{id},data:cantidad});
+     await this.evento(tx,id,u,'CANTIDAD_MUESTRA_ACTUALIZADA',{anterior:{cantidad_muestra:m.cantidad_muestra?.toString()??null,unidad_muestra:m.unidad_muestra},actual:cantidad,motivo});
     }else if(accion==='cobro'){
      const precio=cobro(body);
      await tx.irfm_muestras.update({where:{id},data:precio});

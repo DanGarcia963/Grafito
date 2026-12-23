@@ -22,3 +22,8 @@
 2. Ejecutar npm ci, npx prisma generate y npm run build en el backend; npm ci y npm run build en el frontend.
 3. Reiniciar sesión. Una cuenta que no tenga ambas áreas asignadas no verá Mi laboratorio.
 4. npm run test:irfm valida en PostgreSQL en memoria la cola, permisos, prioridades, PDF y flujos existentes. No se escribe en producción desde las pruebas.
+
+## Cantidad física de las muestras IRFM
+- El formulario de Ventas, I+D e IRFM captura cantidad positiva con hasta tres decimales y unidad mL, L, g o kg; se incluye en lista, detalle, cola y Excel.
+- Las solicitudes anteriores y clientes API anteriores pueden conservar ambos datos vacíos (sin dato). Una vez registrada, IRFM puede actualizar la cantidad y unidad en solicitudes activas con motivo obligatorio; el evento conserva valores anteriores y nuevos.
+- No se imputan cantidades históricas ni se modifica el modelo de muestras/calidad de UST.

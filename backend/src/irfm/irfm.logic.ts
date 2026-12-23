@@ -27,3 +27,16 @@ export function idValido(v:unknown):number {
   if(!Number.isSafeInteger(n)||n<=0||n>2147483647)throw new BadRequestException('ID inválido.');
   return n;
 }
+
+
+export function cantidadMuestra(body:any,obligatoria=false):{cantidad_muestra:string|null;unidad_muestra:string|null} {
+  const valor=body?.cantidad_muestra;
+  const unidad=body?.unidad_muestra;
+  const sinCantidad=valor==null||valor==='';
+  const sinUnidad=unidad==null||unidad==='';
+  if(!obligatoria&&sinCantidad&&sinUnidad)return {cantidad_muestra:null,unidad_muestra:null};
+  const cantidad=typeof valor==='number'||typeof valor==='string'?String(valor).trim():'';
+  if(!/^\d{1,9}(\.\d{1,3})?$/.test(cantidad)||Number(cantidad)<=0||!['mL','L','g','kg'].includes(unidad))
+   throw new BadRequestException('Indica una cantidad positiva (hasta 3 decimales) y una unidad: mL, L, g o kg.');
+  return {cantidad_muestra:cantidad,unidad_muestra:unidad as string};
+}
