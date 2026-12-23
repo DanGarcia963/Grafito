@@ -2064,6 +2064,8 @@ model irfm_muestras {
   muestra_id_origen Int?
   marca String @db.VarChar(4)
   tipo_aceite String @db.VarChar(200)
+  cantidad_muestra Decimal? @db.Decimal(12,3)
+  unidad_muestra String? @db.VarChar(3)
   lote String @db.VarChar(100)
   unidad_operativa String? @db.VarChar(150)
   oilview String? @db.VarChar(100)

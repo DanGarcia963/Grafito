@@ -21,6 +21,7 @@ test('IRFM: migración, FIFO, folios, acceso, catálogo, I+D, tiempos y liberaci
  await pg.exec(readFileSync('supabase/migrations/20261222163000_modulo_irfm.sql','utf8'));
  await pg.exec('ALTER TABLE muestras DROP COLUMN IF EXISTS prioridad_laboratorio, DROP COLUMN IF EXISTS registrado_laboratorio_en');
  await pg.exec(readFileSync('supabase/migrations/20261223143000_laboratorio_integrado.sql','utf8'));
+ await pg.exec(readFileSync('supabase/migrations/20261223171500_irfm_cantidad_muestra.sql','utf8'));
  // PGlite adapter returns PostgreSQL timestamptz text, normalize to RFC3339
  // at test-driver boundary; production Prisma uses the native connector.
  const factory=new PrismaPGlite(pg), connect=factory.connect.bind(factory);
@@ -39,9 +40,21 @@ test('IRFM: migración, FIFO, folios, acceso, catálogo, I+D, tiempos y liberaci
   const cat=(await service.catalogos(l)).analisis[0];
   const body=(cliente,prioridad,token,analisis=[cat.id])=>({cliente_id:cliente.id_Persona,tipo_aceite:'HIDRAULICO ISO 46',lote:'L001',prioridad,solicitud_token:token,analisis,cobrable:false,marca:'UST'});
   const submit=async(u,b)=>(await service.crear(b,u)).data;
-  const a=await submit(e,body(kim,'C','1')), b=await submit(e,body(kim,'C','2')), c=await submit(m,body(gkn,'A','3')), d=await submit(m,body(gkn,'A','4')), f=await submit(m,body(gkn,'C','5'));
+  const a=await submit(e,{...body(kim,'C','1'),cantidad_muestra:'500.125',unidad_muestra:'mL'}), b=await submit(e,body(kim,'C','2')), c=await submit(m,{...body(gkn,'A','3'),cantidad_muestra:'1.5',unidad_muestra:'L'}), d=await submit(m,body(gkn,'A','4')), f=await submit(m,body(gkn,'C','5'));
   assert.deepEqual((await service.listar(l,{})).data.map(x=>x.no_muestra),['001-GKN-MAU-A','002-GKN-MAU-A','001-KIM-ELE-C','002-KIM-ELE-C','003-GKN-MAU-C']);
   assert.equal((await submit(e,body(kim,'C','1'))).id,a.id);
+  assert.equal(a.cantidad_muestra.toString(),'500.125');assert.equal(a.unidad_muestra,'mL');
+  assert.equal(b.cantidad_muestra,null);assert.equal(b.unidad_muestra,null);
+  for(const parcial of [{cantidad_muestra:0,unidad_muestra:'mL'},{cantidad_muestra:'-2',unidad_muestra:'L'},{cantidad_muestra:'1.0001',unidad_muestra:'kg'},{cantidad_muestra:'1',unidad_muestra:'gal'},{cantidad_muestra:'1'},{unidad_muestra:'mL'},{cantidad_muestra:'1000000000',unidad_muestra:'L'}])
+   await assert.rejects(service.crear({...body(kim,'B','invalid-qty'),...parcial},e));
+  await assert.rejects(service.actualizar(a.id,'cantidad',{cantidad_muestra:300,unidad_muestra:'mL',motivo:'No autorizado'},e));
+  await assert.rejects(service.actualizar(a.id,'cantidad',{cantidad_muestra:'400.5',unidad_muestra:'mL'},l));
+  const actualizada=(await service.actualizar(a.id,'cantidad',{cantidad_muestra:'400.5',unidad_muestra:'mL',motivo:'Medición en recepción'},l)).data;
+  assert.equal(actualizada.cantidad_muestra.toString(),'400.5');
+  const ev=(await service.detalle(a.id,e)).data.eventos.find(x=>x.accion==='CANTIDAD_MUESTRA_ACTUALIZADA');
+  assert.equal(JSON.parse(ev.detalle).anterior.cantidad_muestra,'500.125');assert.equal(JSON.parse(ev.detalle).actual.cantidad_muestra,'400.5');
+  await assert.rejects(pg.query("UPDATE public.irfm_muestras SET unidad_muestra=NULL WHERE id=$1",[a.id]));
+
   assert.equal((await service.listar(e,{})).data.length,2);
   await assert.rejects(service.detalle(c.id,e));
   await assert.rejects(service.crear({...body(kim,'D','invalid')},e));
@@ -50,7 +63,8 @@ test('IRFM: migración, FIFO, folios, acceso, catálogo, I+D, tiempos y liberaci
   const nuevo=(await service.guardarCatalogo({nombre:'ASTM D445',activo:true,estandar_segundos:1200},l)).data;
   const producto=await p.productos_materiales.create({data:{nombre_Producto:'Aceite prueba',UM:'Kilogramos'}});
   const origen=await p.muestras.create({data:{producto_id:producto.id_Produc_Mater,cliente_id:kim.id_Persona,vendedor_id:elena.id_Persona,fecha_Toma:new Date(),area_Muestra:'INVESTIGACION_DESARROLLO',no_Muestra:'ID-ORIGINAL'}});
-  const interna=await submit(i,{muestra_id_origen:origen.id_Muestra,lote:'SIN LOTE IDENTIFICADO',prioridad:'B',solicitud_token:'int',analisis:[nuevo.id,cat.id],cobrable:false});
+  const interna=await submit(i,{muestra_id_origen:origen.id_Muestra,lote:'SIN LOTE IDENTIFICADO',prioridad:'B',solicitud_token:'int',analisis:[nuevo.id,cat.id],cobrable:false,cantidad_muestra:'25',unidad_muestra:'g'});
+  assert.equal(interna.cantidad_muestra.toString(),'25');assert.equal(interna.unidad_muestra,'g');
   assert.equal(interna.no_muestra,'003-KIM-IDI-B'); assert.equal(interna.vendedor_id,elena.id_Persona);
   assert.equal((await service.detalle(interna.id,i)).data.muestra_origen.no_Muestra,'ID-ORIGINAL');
   assert.equal((await p.muestras.findUnique({where:{id_Muestra:origen.id_Muestra}})).estado_Muestra,'PENDIENTE');
@@ -58,7 +72,7 @@ test('IRFM: migración, FIFO, folios, acceso, catálogo, I+D, tiempos y liberaci
   const dual={...l,areas:['calidad','irfm']};
   await assert.rejects(integrado.cola({},l));await assert.rejects(integrado.cola({},e));
   const cola=await integrado.cola({},dual);
-  assert.equal(cola.data[0].folio,'UST-ORIGINAL');assert.equal(cola.data.filter(x=>x.origen==='UST').length,1);
+  assert.equal(cola.data[0].folio,'UST-ORIGINAL');assert.equal(cola.data[0].cantidad_muestra,null);const fila=cola.data.find(x=>x.origen==='IRFM'&&x.id===a.id);assert.equal(Number(fila.cantidad_muestra),400.5);assert.equal(fila.unidad_muestra,'mL');assert.equal(cola.data.filter(x=>x.origen==='UST').length,1);
   assert(!cola.data.some(x=>x.origen==='UST'&&x.id===origen.id_Muestra));
   await integrado.prioridad('UST',calidad.id_Muestra,{prioridad:'C',motivo:'Ajuste de carga'},dual);
   assert.equal((await p.muestras.findUnique({where:{id_Muestra:calidad.id_Muestra}})).prioridad_laboratorio,'C');
@@ -81,7 +95,7 @@ test('IRFM: migración, FIFO, folios, acceso, catálogo, I+D, tiempos y liberaci
   assert.equal((await service.detalle(c.id,l)).data.estado,'LISTA_LIBERACION');
   await service.actualizar(c.id,'liberar',{observaciones:'Listo'},l);
   const fin=(await service.detalle(c.id,l)).data;
-  assert.equal(fin.estado,'LIBERADA');assert.equal((await service.reportesPdf(c.id,m)).data.length,2);assert.deepEqual((await service.descargarReportePdf(c.id,pdf1.id,m)).buffer,doc.buffer);await assert.rejects(service.descargarReportePdf(c.id,pdf1.id,e));assert(fin.liberado_en);assert(fin.tramos.every(t=>t.fin));
+  assert.equal(fin.estado,'LIBERADA');await assert.rejects(service.actualizar(c.id,'cantidad',{cantidad_muestra:'2',unidad_muestra:'L',motivo:'Cerrada'},l));assert.equal((await service.reportesPdf(c.id,m)).data.length,2);assert.deepEqual((await service.descargarReportePdf(c.id,pdf1.id,m)).buffer,doc.buffer);await assert.rejects(service.descargarReportePdf(c.id,pdf1.id,e));assert(fin.liberado_en);assert(fin.tramos.every(t=>t.fin));
   assert.deepEqual(fin.tramos.map(t=>t.etapa),['SOLICITADA','RECIBIDA','EN_ANALISIS','LISTA_LIBERACION']);
   assert.equal((await service.listar(l,{historial:'true'})).data[0].id,c.id);
   await service.actualizar(a.id,'prioridad',{prioridad:'A',motivo:'Cambio de criticidad'},l);
