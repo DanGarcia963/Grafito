@@ -7,6 +7,7 @@ import FloatingModal from "@/components/FloatingModal";
 import { Plus, RefreshCw, LogOut } from "lucide-react";
 import { API_URL, apiFetch, pedir, sesionActual } from "@/utils/api";
 import { useSocket } from "@/context/SocketContext";
+import IrfmPanel from "./IrfmPanel";
 import MuestrasID from "./MuestrasID";
 import { descargarCrm } from "./CrmReportes";
 import VentasCRMAdmin from "./VentasCRMAdmin";
@@ -910,7 +911,8 @@ export default function VentasCRM() {
           ["cuentas", "Prospectos y clientes"],
           ["oportunidades", "Oportunidades"],
           ["ordenes", "Órdenes de venta"],
-          ["muestras", "Muestras"],
+          ["muestras", "Muestras I+D"],
+          ["irfm", "Muestras IRFM"],
         ].map(([id, label]) => (
           <button
             key={id}
@@ -2198,6 +2200,7 @@ export default function VentasCRM() {
           </div>
         </section>
       )}
+      {vista === "irfm" && <IrfmPanel area="ventas" />}
       {vista === "muestras" && (
         <>
           <p className={s.help}>

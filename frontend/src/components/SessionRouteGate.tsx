@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
+import { tieneLaboratorio } from '@/utils/areas';
 import { sesionActual } from '@/utils/api';
 
 /**
@@ -16,6 +17,8 @@ export default function SessionRouteGate({ children }: { children: ReactNode }) 
   useEffect(() => {
     const verificarRuta = () => {
       if(sesionActual()?.area==='operador' && pathname!=='/'){setPermitido(false);window.location.replace('/operador/index.html');return;}
+      if(sesionActual()?.area==='irfm' && pathname!=='/' && pathname!=='/irfm' && !(pathname==='/laboratorio'&&tieneLaboratorio(sesionActual()))){setPermitido(false);router.replace('/irfm');return;}
+      if(pathname==='/laboratorio'&&!tieneLaboratorio(sesionActual())){setPermitido(false);router.replace(sesionActual()?.area==='calidad'?'/calidad':'/');return;}
       const esOperador = sesionActual()?.area === 'operador_tanques';
       const puedeVer = !esOperador || pathname === '/tanques' || pathname === '/';
       setPermitido(puedeVer);
@@ -32,3 +35,4 @@ export default function SessionRouteGate({ children }: { children: ReactNode }) 
 
   return permitido ? <>{children}</> : null;
 }
+

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Image from "next/image";
 import "./globals.css";
 import { SocketProvider } from "@/context/SocketContext";
+import AreaNavigation from "@/components/AreaNavigation";
 import SessionRouteGate from "@/components/SessionRouteGate";
 
 export const metadata: Metadata = {
@@ -31,9 +32,10 @@ export default function RootLayout({
               />
             </div>
           </div>
-          <SessionRouteGate>{children}</SessionRouteGate>
+          <SessionRouteGate><AreaNavigation />{children}</SessionRouteGate>
         </SocketProvider>
       </body>
     </html>
   );
 }
+

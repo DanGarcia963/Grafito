@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma.service';
 
 type Tx = Prisma.TransactionClient;
-export type ContextoTiempo = { entidad: 'MUESTRA' | 'TANQUE' | 'MUESTRA_ID'; entidad_id: number; lote_id?: number | null; tanque_id?: number | null };
+export type ContextoTiempo = { entidad: 'MUESTRA' | 'TANQUE' | 'MUESTRA_ID' | 'MUESTRA_IRFM'; entidad_id: number; lote_id?: number | null; tanque_id?: number | null };
 
 @Injectable()
 export class TrazabilidadService {

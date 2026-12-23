@@ -1,4 +1,5 @@
 'use client';
+import IrfmPanel from './IrfmPanel';
 import CrmReportes from './CrmReportes';
 import AnalisisIDComercial from './AnalisisIDComercial';
 import { useCallback,useEffect,useState } from 'react';
@@ -104,6 +105,7 @@ export default function MuestrasID({area,vista='completa',muestraId,oportunidad,
 </>}
  {detalle&&<section className="bg-white border rounded-xl p-4 space-y-4"><header className="flex flex-wrap justify-between gap-3"><h2 className="font-bold text-lg">{detalle.no_Muestra}</h2><div className="flex flex-wrap gap-2"><button onClick={()=>setEtiqueta(!etiqueta)} className="border p-2">Etiqueta</button><button onClick={()=>void descargarFicha()} className="border p-2">Ficha técnica</button><button onClick={()=>{setDetalle(null);setEtiqueta(false);onCerrar?.();}} className="border p-2">Cerrar</button></div></header>
  <p>{detalle.productos_materiales.nombre_Producto} · {detalle.personas_muestras_cliente_idTopersonas?.nombre} · {detalle.cantidad_proyecto} {detalle.unidad_proyecto}</p><p>Recolección: {fecha(detalle.fecha_recoleccion)} · Ingreso: {fecha(detalle.fecha_ingreso_laboratorio)} · Viabilidad: {detalle.viabilidad_nombre}</p>
+ {area==='id'&&<IrfmPanel key={detalle.id_Muestra} area="id" origen={{id:detalle.id_Muestra,folio:detalle.no_Muestra,cliente:detalle.personas_muestras_cliente_idTopersonas?.nombre||'Sin cliente',producto:detalle.productos_materiales?.nombre_Producto||'Sin producto'}}/>}
  {area==='id'&&detalle.oportunidad_id&&<CrmReportes key={`${detalle.oportunidad_id}-${detalle.estado_Muestra}`} oportunidadId={detalle.oportunidad_id}/>}
  {area==='id'&&detalle.crm_oportunidades?.etapa==='GANADA'&&finalizada&&<p className={styles.scope}>Esta muestra respalda una venta confirmada. Para otra compra, registra una nueva oportunidad y su muestra.</p>}
  {area==='id'&&<>{!detalle.fecha_ingreso_laboratorio&&<p className={styles.scope}>Al recibir, confirma que coincidan la cuenta, el producto, el vendedor, la viabilidad, el volumen, la fecha de recolección y la ficha técnica.</p>}<div className="flex flex-wrap gap-2">{!detalle.fecha_ingreso_laboratorio&&<button disabled={ocupado} onClick={()=>void ejecutar(()=>pedir(`/api/investigacion/muestras/${detalleId}/recibir`))} className="bg-blue-700 text-white p-2 rounded">Validar datos y recibir en laboratorio</button>}</div>

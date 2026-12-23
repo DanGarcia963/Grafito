@@ -16,6 +16,7 @@ export class EventsGateway implements OnGatewayConnection {
   }catch{client.disconnect(true);}
  }
  notificar(evento:string,data:unknown){
+  if (evento.startsWith('IRFM_')) { this.server?.to(['irfm','id','ventas']).emit(evento,{}); return; }
   if (evento.startsWith('MANIFIESTO_')) { this.server?.to(['seguridad','logistica','almacen','contaduria']).emit(evento,data); return; }
   if (evento.startsWith('CRM_PEDIDO_PREPARACION_')) { this.server?.to(['ventas','produccion']).emit(evento, data); return; }
   if (evento.startsWith('CRM_')) { this.server?.to('ventas').emit(evento, data); return; }
