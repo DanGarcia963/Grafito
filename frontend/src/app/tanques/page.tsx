@@ -440,7 +440,8 @@ export default function TanquesPage() {
         {[
           ["tanques", "Tanques"],
           ["ordenes", "Órdenes y lotes"],
-          ["asignaciones", "Asignar producto a OV"],
+          // Oculto temporalmente en Producción.
+          // ["asignaciones", "Asignar producto a OV"],
           ["muestras", "Muestras de Calidad"],
           ["inventario", "Existencias"],
           ["bitacora", "Bitácora"],
