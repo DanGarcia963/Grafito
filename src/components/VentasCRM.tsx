@@ -912,7 +912,7 @@ export default function VentasCRM() {
           ["oportunidades", "Oportunidades"],
           ["ordenes", "Órdenes de venta"],
           ["muestras", "Muestras I+D"],
-          ["irfm", "Muestras IRFM"],
+          ["irfm", "Muestras UST / IRFM"],
         ].map(([id, label]) => (
           <button
             key={id}
