@@ -778,23 +778,23 @@ export class CalidadService {
               | null = null;
 
             if (esGrafito && nombreParametro.includes('GRAVEDAD ESPECIFICA')) {
-              const masa = this.leerDecimalCalculo(entradas.masaMuestra, 'Peso de la muestra', false);
+              const picometroLleno = this.leerDecimalCalculo(entradas.picometroLleno, 'Peso del picnómetro lleno', false);
               const picometroVacio = this.leerDecimalCalculo(
                 entradas.picometroVacio,
                 'Peso del picnómetro vacío',
               );
-              const picometroLleno = masa.valor.plus(picometroVacio.valor);
-              const resultado = picometroLleno
+              if (picometroLleno.valor.lte(picometroVacio.valor))
+                throw new BadRequestException('El peso del picnómetro lleno debe ser mayor que el peso vacío.');
+              const resultado = picometroLleno.valor
                 .minus(picometroVacio.valor)
                 .div('97.4729')
                 .toDecimalPlaces(4);
               calculo = {
                 valor: resultado,
-                formula: '(picnómetro lleno - picnómetro vacío) / 97.4729; picnómetro lleno = muestra + picnómetro vacío',
+                formula: '(picnómetro lleno - picnómetro vacío) / 97.4729',
                 entradas: {
-                  masaMuestra: masa.texto,
                   picometroVacio: picometroVacio.texto,
-                  picometroLleno: picometroLleno.toString(),
+                  picometroLleno: picometroLleno.texto,
                 },
               };
             } else if (
@@ -807,8 +807,8 @@ export class CalidadService {
                 'Medición de humedad inicial',
               );
               calculo = {
-                valor: medicion.valor.times(4).toDecimalPlaces(4),
-                formula: 'medición × 4 = % humedad inicial',
+                valor: medicion.valor.times(10).toDecimalPlaces(4),
+                formula: 'medición × 10 = % humedad inicial',
                 entradas: { medicion: medicion.texto },
               };
             } else if (
@@ -821,8 +821,8 @@ export class CalidadService {
                 'Medición de humedad final',
               );
               calculo = {
-                valor: medicion.valor.times(10).toDecimalPlaces(4),
-                formula: 'medición × 10 = % humedad final',
+                valor: medicion.valor.times(4).toDecimalPlaces(4),
+                formula: 'medición × 4 = % humedad final',
                 entradas: { medicion: medicion.texto },
               };
             } else if (
@@ -885,7 +885,7 @@ export class CalidadService {
               valorNumerico = calculo.valor;
               valorIngresado = valorNumerico.toFixed(4);
               calculoAplicado = {
-                version: 1,
+                version: nombreParametro.includes('GRAVEDAD ESPECIFICA') || nombreParametro.includes('HUMEDAD') ? 2 : 1,
                 formula: calculo.formula,
                 etapa,
                 entradas: calculo.entradas,

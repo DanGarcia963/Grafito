@@ -2,23 +2,32 @@
 
 ## Instalación y acceso
 
-1. Aplicar únicamente la migración incremental `supabase/migrations/20261222163000_modulo_irfm.sql` al proyecto SIU. No ejecutar `db push` ni reset.
+1. Aplicar las migraciones del módulo en orden; sobre SIU ya actualizado hasta 20261223171500, aplicar únicamente `supabase/migrations/20261228194001_laboratorio_lotes_anuales.sql`. No ejecutar `db push` ni reset.
 2. Generar el cliente Prisma y compilar el backend. Publicar frontend con la ruta `/irfm`.
 3. Añadir el área `irfm` al arreglo `areas` de la cuenta autorizada en la variable de entorno privada `UST_USUARIOS_JSON` (Railway). Preservar el resto de las cuentas y sus hashes. Para una cuenta nueva: `node scripts/crear-cuenta.cjs usuario personaId irfm`. No guardar las credenciales en el repositorio.
 
 ## Flujo
 
-- Ventas: pestaña Muestras IRFM, alta por cliente activo (propio o aún sin vendedor asignado en CRM), tipo de aceite/residuo, lote, análisis seleccionados, observaciones, prioridad, marca y cobro. Solo consulta solicitudes asociadas a su persona.
+- Ventas: pestaña Muestras UST / IRFM, selección de empresa, cliente activo (propio o aún sin vendedor asignado en CRM), tipo de aceite/residuo, número de muestras (1–100), análisis, observaciones, prioridad y cobro por muestra. El lote se genera en el servidor. Solo consulta solicitudes asociadas a su persona.
 - I+D: desde el detalle de una muestra solicita uno o varios análisis complementarios; el backend copia cliente, producto y vendedor de origen, y conserva el FK a la muestra original. No modifica el estado técnico ni la oportunidad de I+D.
-- IRFM: puede registrar solicitudes directas, recibir/asignar ID de laboratorio, ejecutar cada análisis, liberar cuando todos terminan, cancelar con motivo, actualizar prioridad/cobro, gestionar catálogo y consultar/exportar reportes. No se requiere capturar resultados analíticos.
+- Laboratorio: puede registrar solicitudes directas, recibir y confirmar el ID de laboratorio automático (manual únicamente para I+D e históricos sin ID), ejecutar cada análisis, liberar cuando todos terminan, cancelar con motivo, actualizar prioridad/cobro, gestionar catálogo y consultar/exportar reportes. No se requiere capturar resultados analíticos.
 - Estados: SOLICITADA → RECIBIDA → EN_ANALISIS → LISTA_LIBERACION → LIBERADA; CANCELADA es terminal. Los análisis pueden ejecutarse en paralelo.
 - La cola ordena A, B, C y después fecha de registro ascendente + ID ascendente; no utiliza la última edición como criterio. El historial es separado.
 - Folio: consecutivo de al menos tres dígitos, sigla del cliente, sigla del vendedor (IDI para I+D, IRF para alta directa IRFM), prioridad. El contador se bloquea atómicamente por sigla para evitar folios duplicados; si dos clientes tienen las mismas tres letras, comparten el espacio de numeración. El ID interno es inmutable; un cambio de prioridad modifica solo el sufijo y registra folio anterior/nuevo y motivo.
-- Dos solicitudes de I+D para una misma muestra original son dos órdenes de análisis trazables; no duplican la muestra de I+D. Cada orden recibe su identificador de laboratorio.
+- Dos solicitudes de I+D para una misma muestra original son dos órdenes de análisis trazables; no duplican la muestra de I+D. Cada orden nueva queda sin lote y recibe su ID manual al confirmar recepción.
 - El catálogo inicial es editable; estándares no definidos hasta que IRFM confirme sus tiempos. Las ejecuciones conservan nombre, método, versión y estándar solicitado.
-- Importes capturan el precio de la solicitud, no una conciliación de pagos; prioridad manual por ahora.
+- Importes capturan el precio por muestra, no una conciliación de pagos; prioridad manual por ahora.
 - `proceso_eventos` y `proceso_tramos` registran acciones y tiempos bajo la entidad `MUESTRA_IRFM`. Las tablas nuevas tienen RLS y no conceden acceso a anon/authenticated; el backend aplica autorización por rol y alcance.
-- Reportes por fecha de registro, con marca UST/IRFM y vendedor, exportación Excel con fórmulas de horas y resumen mensual. Tiempo calendario; las fechas de Excel se exportan en UTC y la vista usa America/Mexico_City. No se importan datos históricos de Excel/PDF automáticamente.
+- Reportes por fecha de registro y por marca UST/IRFM (IRFM por defecto), con vendedor, exportación Excel con fórmulas de horas y resumen mensual. Tiempo calendario; las fechas de Excel se exportan en UTC y la vista usa America/Mexico_City. No se importan datos históricos de Excel/PDF automáticamente.
+
+## Lotes e identificadores
+
+- IRFM: `DDMMAA-CCCNN`; UST: `USTNN/CCNN` (primer consecutivo global UST, segundo consecutivo del cliente UST).
+- Fecha de registro en America/Mexico_City; los consecutivos de lotes se reinician por año civil. Las marcas y los clientes tienen secuencias independientes. La sigla de dos/tres letras se reserva por cliente y marca; ante coincidencias se asigna una combinación disponible, sin compartir su contador. La sigla queda estable de año a año.
+- Cada lote se crea junto con todas las muestras, en una única transacción: ID laboral = folio del lote + `-01`, `-02`, etc. No existe operación para agregar muestras al lote. Un token de alta repetido devuelve el mismo grupo. Cada muestra tiene folio comercial, resultados PDF, estado, tiempos y análisis individuales. El folio comercial conserva su contador anterior (no anual) para mantener su unicidad.
+- El año se almacena y muestra por separado: un ID textual UST puede repetirse entre años, nunca dentro del mismo año. Se conservan los lotes e identificadores manuales históricos. Los consecutivos no se reutilizan por cancelación.
+- Las cantidades físicas y sus unidades ya no se capturan ni se editan. Los valores históricos permanecen en la base de datos.
+- El catálogo de análisis es común a UST independiente e IRFM, no al flujo de Calidad de producción.
 
 ## Verificación local
 

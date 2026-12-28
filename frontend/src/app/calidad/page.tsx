@@ -142,20 +142,20 @@ const camposFormulaGrafito: Record<FormulaGrafito, Array<{ key: string; label: s
     { key: 'pesoMuestra', label: 'Peso de la muestra' },
   ],
   GRAVEDAD_ESPECIFICA: [
-    { key: 'masaMuestra', label: 'Peso de la muestra' },
+    { key: 'picometroLleno', label: 'Peso del picnómetro lleno' },
     { key: 'picometroVacio', label: 'Peso del picnómetro vacío' },
   ],
 };
 
 const descripcionFormulaGrafito: Record<FormulaGrafito, string> = {
-  HUMEDAD_INICIAL: 'Resultado = lectura × 4',
-  HUMEDAD_FINAL: 'Resultado = lectura × 10',
+  HUMEDAD_INICIAL: 'Resultado = lectura × 10',
+  HUMEDAD_FINAL: 'Resultado = lectura × 4',
   BROOKFIELD_INICIAL: 'Viscosidad inicial = lectura Brookfield × 99',
   BROOKFIELD_FINAL: 'Viscosidad final = lectura Brookfield × 99',
   GRAFITO_INICIAL: '% grafito = ((peso final − peso papel) / peso muestra) × 100',
   GRAFITO_FINAL: '% grafito final = ((peso final − peso papel) / peso muestra) × 100',
   GRAVEDAD_ESPECIFICA:
-    'G.E. = (picnómetro lleno − picnómetro vacío) / 97.4729; lleno = muestra + picnómetro vacío',
+    'G.E. = (picnómetro lleno − picnómetro vacío) / 97.4729',
 };
 
 function previsualizarFormulaGrafito(
@@ -171,10 +171,10 @@ function previsualizarFormulaGrafito(
   let resultado: number | null = null;
   if (formula === 'HUMEDAD_INICIAL') {
     const lectura = numero('medicion');
-    if (lectura !== null) resultado = lectura * 4;
+    if (lectura !== null) resultado = lectura * 10;
   } else if (formula === 'HUMEDAD_FINAL') {
     const lectura = numero('medicion');
-    if (lectura !== null) resultado = lectura * 10;
+    if (lectura !== null) resultado = lectura * 4;
   } else if (formula === 'BROOKFIELD_INICIAL' || formula === 'BROOKFIELD_FINAL') {
     const lectura = numero('medicion');
     if (lectura !== null) resultado = lectura * 99;
@@ -185,10 +185,9 @@ function previsualizarFormulaGrafito(
     if (final !== null && papel !== null && muestra !== null && muestra > 0)
       resultado = ((final - papel) / muestra) * 100;
   } else if (formula === 'GRAVEDAD_ESPECIFICA') {
-    const muestra = numero('masaMuestra');
+    const lleno = numero('picometroLleno');
     const vacio = numero('picometroVacio');
-    if (muestra !== null && vacio !== null) {
-      const lleno = muestra + vacio;
+    if (lleno !== null && vacio !== null && vacio >= 0 && lleno > vacio) {
       resultado = (lleno - vacio) / 97.4729;
     }
   }
@@ -2479,7 +2478,7 @@ return (
                                         </label>
                                       ))}
                                       {formula === 'GRAVEDAD_ESPECIFICA' && (
-                                        <p className="text-[10px] text-slate-500">El peso del picnómetro lleno se obtiene sumando el peso de la muestra y el peso vacío.</p>
+                                        <p className="text-[10px] text-slate-500">Referencia: Picnómetro lleno = Muestra + picnómetro vacío.</p>
                                       )}
                                       {vistaPrevia !== null && (
                                         <p className="text-xs font-medium text-emerald-300">Resultado calculado: {vistaPrevia}{unidad ? ' ' + unidad : ''}</p>

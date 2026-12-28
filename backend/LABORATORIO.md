@@ -9,8 +9,8 @@
 - La migración 20261223143000_laboratorio_integrado.sql agrega prioridad B por defecto y fecha de registro a muestras, y una vista de trabajos activos. No crea copias de muestras UST.
 - A/B/C y orden por registro ascendente; origen/id rompen empates. Se conservan los folios de Calidad, y la prioridad IRFM conserva el comportamiento de su folio.
 - Las duraciones vienen de proceso_tramos; prioridad se audita en proceso_eventos. Calidad mantiene sus dictámenes, especificaciones, certificados y KPI.
-- Los trabajos de IRFM (Ventas, I+D y directos) son IRFM, independientemente de la marca heredada. I+D conserva su muestra de origen y los análisis adicionales. La cola cuenta trabajos, no muestras físicas únicas. Los indicadores de Calidad e IRFM no se mezclan.
-- Los parámetros UST en la cola son las especificaciones vigentes del producto; la elección y captura real de análisis se hace en Calidad, no en un catálogo duplicado.
+- La cola distingue Calidad UST (producción, origen técnico UST), solicitudes independientes UST (UST_SOLICITUD) e IRFM. Los dos últimos flujos se gestionan desde el módulo de laboratorio y no requieren órdenes de producción. I+D conserva su muestra de origen y queda sin lote. Los indicadores se separan por marca; Calidad conserva sus propios indicadores.
+- Los parámetros de Calidad de producción son las especificaciones vigentes del producto; la elección y captura real se hace en Calidad. Las solicitudes independientes UST e IRFM comparten el catálogo de laboratorio.
 
 ## Reportes
 - Los PDF de IRFM se guardan como bytes privados en Supabase PostgreSQL, siguiendo el patrón de certificados de Calidad. No requieren un bucket público ni introducir una clave Storage. Máximo 10 MiB; firma PDF, marcador EOF, hash SHA-256, versión y actor.
@@ -23,7 +23,7 @@
 3. Reiniciar sesión. Una cuenta que no tenga ambas áreas asignadas no verá Mi laboratorio.
 4. npm run test:irfm valida en PostgreSQL en memoria la cola, permisos, prioridades, PDF y flujos existentes. No se escribe en producción desde las pruebas.
 
-## Cantidad física de las muestras IRFM
-- El formulario de Ventas, I+D e IRFM captura cantidad positiva con hasta tres decimales y unidad mL, L, g o kg; se incluye en lista, detalle, cola y Excel.
-- Las solicitudes anteriores y clientes API anteriores pueden conservar ambos datos vacíos (sin dato). Una vez registrada, IRFM puede actualizar la cantidad y unidad en solicitudes activas con motivo obligatorio; el evento conserva valores anteriores y nuevos.
-- No se imputan cantidades históricas ni se modifica el modelo de muestras/calidad de UST.
+## Registro por lote y cálculos de Calidad
+- Aplicar `20261228194001_laboratorio_lotes_anuales.sql` para las nuevas solicitudes; no modifica los registros históricos. Véase IRFM.md.
+- Se captura el número de muestras (no el tamaño físico). Las columnas anteriores se conservan solo para trazabilidad histórica, sin captura ni edición.
+- Humedad inicial de Grafito: lectura ×10. Humedad tras evaporación/desmetalización: lectura ×4. Gravedad específica: (peso capturado del picnómetro lleno − peso vacío)/97.4729. La suma de muestra + picnómetro vacío es solo referencia. Se conserva el cálculo aplicado histórico; los nuevos llevan versión 2.

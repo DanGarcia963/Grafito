@@ -501,6 +501,8 @@ model parametros_laboratorio {
 }
 
 model personas {
+  irfm_siglas irfm_siglas_cliente[]
+  irfm_lotes irfm_lotes[]
   irfm_como_cliente irfm_muestras[] @relation("irfm_cliente")
   irfm_como_vendedor irfm_muestras[] @relation("irfm_vendedor")
   irfm_como_solicitante irfm_muestras[] @relation("irfm_solicitante")
@@ -2035,6 +2037,33 @@ enum pago_venta_estado {
   ANULADO
 }
 
+model irfm_siglas_cliente {
+  marca String @db.VarChar(4)
+  cliente_id Int
+  sigla String @db.VarChar(3)
+  cliente personas @relation(fields:[cliente_id],references:[id_Persona],onDelete:Restrict,onUpdate:NoAction)
+  @@id([marca,cliente_id])
+  @@unique([marca,sigla])
+}
+
+model irfm_lotes {
+  id Int @id @default(autoincrement())
+  marca String @db.VarChar(4)
+  anio Int
+  cliente_id Int
+  sigla String @db.VarChar(3)
+  consecutivo_cliente Int
+  consecutivo_ust Int?
+  folio String @db.VarChar(100)
+  total_muestras Int
+  registrado_en DateTime @default(now()) @db.Timestamptz(6)
+  cliente personas @relation(fields:[cliente_id],references:[id_Persona],onDelete:Restrict,onUpdate:NoAction)
+  muestras irfm_muestras[]
+  @@unique([marca,anio,cliente_id,consecutivo_cliente])
+  @@unique([marca,anio,folio])
+  @@unique([anio,consecutivo_ust])
+}
+
 model irfm_consecutivos {
   codigo_cliente String @id @db.VarChar(3)
   ultimo Int
@@ -2066,7 +2095,10 @@ model irfm_muestras {
   tipo_aceite String @db.VarChar(200)
   cantidad_muestra Decimal? @db.Decimal(12,3)
   unidad_muestra String? @db.VarChar(3)
-  lote String @db.VarChar(100)
+  lote String? @db.VarChar(100)
+  lote_registro_id Int?
+  numero_muestra_lote Int?
+  lote_registro irfm_lotes? @relation(fields:[lote_registro_id],references:[id],onDelete:Restrict,onUpdate:NoAction)
   unidad_operativa String? @db.VarChar(150)
   oilview String? @db.VarChar(100)
   prioridad String @db.VarChar(1)
@@ -2089,6 +2121,7 @@ model irfm_muestras {
   solicitante personas @relation("irfm_solicitante",fields:[solicitante_id],references:[id_Persona],onDelete:Restrict,onUpdate:NoAction)
   muestra_origen muestras? @relation(fields:[muestra_id_origen],references:[id_Muestra],onDelete:Restrict,onUpdate:NoAction)
   ejecuciones irfm_ejecuciones[]
+  @@unique([lote_registro_id,numero_muestra_lote], map:"irfm_muestras_lote_numero_uq")
   @@unique([codigo_cliente, consecutivo])
   @@unique([solicitante_id, solicitud_token])
   @@index([cliente_id, registrado_en], map:"irfm_cliente_idx")

@@ -28,15 +28,32 @@ export function idValido(v:unknown):number {
   return n;
 }
 
-
-export function cantidadMuestra(body:any,obligatoria=false):{cantidad_muestra:string|null;unidad_muestra:string|null} {
-  const valor=body?.cantidad_muestra;
-  const unidad=body?.unidad_muestra;
-  const sinCantidad=valor==null||valor==='';
-  const sinUnidad=unidad==null||unidad==='';
-  if(!obligatoria&&sinCantidad&&sinUnidad)return {cantidad_muestra:null,unidad_muestra:null};
-  const cantidad=typeof valor==='number'||typeof valor==='string'?String(valor).trim():'';
-  if(!/^\d{1,9}(\.\d{1,3})?$/.test(cantidad)||Number(cantidad)<=0||!['mL','L','g','kg'].includes(unidad))
-   throw new BadRequestException('Indica una cantidad positiva (hasta 3 decimales) y una unidad: mL, L, g o kg.');
-  return {cantidad_muestra:cantidad,unidad_muestra:unidad as string};
+export type MarcaLaboratorio = 'UST'|'IRFM';
+export function marcaValida(v:unknown):MarcaLaboratorio {
+  if(v!=='UST'&&v!=='IRFM')throw new BadRequestException('Selecciona UST o IRFM.');
+  return v;
+}
+export function numeroMuestras(v:unknown):number {
+  const n=idValido(v);
+  if(n>100)throw new BadRequestException('Registra entre 1 y 100 muestras por lote.');
+  return n;
+}
+// Fecha civil de México: el reinicio no ocurre a las 00:00 UTC.
+export function fechaLote(fecha:Date){
+  const partes=new Intl.DateTimeFormat('es-MX',{timeZone:'America/Mexico_City',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(fecha);
+  const valor=(tipo:string)=>partes.find(x=>x.type===tipo)!.value;
+  return {anio:Number(valor('year')),fecha:valor('day')+valor('month')+valor('year').slice(-2)};
+}
+export const dosDigitos=(n:number)=>String(n).padStart(2,'0');
+export function folioLote(marca:MarcaLaboratorio,fecha:string,sigla:string,cliente:number,ust:number|null){
+  return marca==='UST'?'UST'+dosDigitos(ust!)+'/'+sigla+dosDigitos(cliente):fecha+'-'+sigla+dosDigitos(cliente);
+}
+// Sigla preferida = primeras 2/3 letras. Si ya está asignada, otra combinación
+// de letras queda reservada permanentemente a ese cliente y marca.
+export function siglasCandidatas(nombre:string,marca:MarcaLaboratorio):string[]{
+  const longitud=marca==='UST'?2:3, preferida=prefijo(nombre).slice(0,longitud);
+  const letras='ABCDEFGHIJKLMNOPQRSTUVWXYZ', opciones=[preferida];
+  if(longitud===2){for(const a of letras)for(const b of letras)opciones.push(a+b);}
+  else{for(const a of letras)for(const b of letras)for(const c of letras)opciones.push(a+b+c);}
+  return [...new Set(opciones)];
 }
