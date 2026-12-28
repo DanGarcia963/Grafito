@@ -5,9 +5,9 @@ import { PrismaService } from '../prisma.service';
 import { Usuario } from '../auth/auth.service';
 import { TrazabilidadService } from '../trazabilidad/trazabilidad.service';
 import { EventsGateway } from '../events.gateway';
-import { cantidadMuestra, cobro, estadosFinales, folio, idValido, prefijo, prioridadValida, texto } from './irfm.logic';
+import { cobro, estadosFinales, folio, idValido, prefijo, prioridadValida, texto, marcaValida, numeroMuestras, fechaLote, folioLote, dosDigitos, siglasCandidatas, type MarcaLaboratorio } from './irfm.logic';
 
-const incluir = { ejecuciones: { orderBy:{orden:'asc' as const} }, muestra_origen:{select:{id_Muestra:true,no_Muestra:true}} } satisfies Prisma.irfm_muestrasInclude;
+const incluir = { lote_registro:{select:{id:true,anio:true,sigla:true,total_muestras:true}}, ejecuciones: { orderBy:{orden:'asc' as const} }, muestra_origen:{select:{id_Muestra:true,no_Muestra:true}} } satisfies Prisma.irfm_muestrasInclude;
 type Row = Prisma.irfm_muestrasGetPayload<{include:typeof incluir}>;
 type Tx = Prisma.TransactionClient;
 @Injectable()
@@ -58,6 +58,23 @@ export class IrfmService {
    });this.avisar();return {success:true,data};
   }catch(e){if(e instanceof Prisma.PrismaClientKnownRequestError&&e.code==='P2002')throw new ConflictException('Ya existe un análisis con ese nombre.');throw e;}
  }
+ // El bloqueo de marca serializa la asignación de siglas y consecutivos de lotes.
+ // MAX opera exclusivamente sobre lotes registrados: cancelar muestras no reutiliza folios.
+ private async crearLote(tx:Tx,marca:MarcaLaboratorio,clienteId:number,nombre:string,total:number,registrado_en:Date){
+  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${'irfm-lotes:'+marca}))::text`;
+  let asignacion=await tx.irfm_siglas_cliente.findUnique({where:{marca_cliente_id:{marca,cliente_id:clienteId}}});
+  if(!asignacion){
+   const ocupadas=new Set((await tx.irfm_siglas_cliente.findMany({where:{marca},select:{sigla:true}})).map(x=>x.sigla));
+   const sigla=siglasCandidatas(nombre,marca).find(s=>!ocupadas.has(s));
+   if(!sigla)throw new ConflictException('No quedan siglas disponibles para esta marca.');
+   asignacion=await tx.irfm_siglas_cliente.create({data:{marca,cliente_id:clienteId,sigla}});
+  }
+  const {anio,fecha}=fechaLote(registrado_en);
+  const consecutivo_cliente=((await tx.irfm_lotes.aggregate({where:{marca,anio,cliente_id:clienteId},_max:{consecutivo_cliente:true}}))._max.consecutivo_cliente??0)+1;
+  const consecutivo_ust=marca==='UST'?((await tx.irfm_lotes.aggregate({where:{marca,anio},_max:{consecutivo_ust:true}}))._max.consecutivo_ust??0)+1:null;
+  const lote=folioLote(marca,fecha,asignacion.sigla,consecutivo_cliente,consecutivo_ust);
+  return tx.irfm_lotes.create({data:{marca,anio,cliente_id:clienteId,sigla:asignacion.sigla,consecutivo_cliente,consecutivo_ust,folio:lote,total_muestras:total,registrado_en}});
+ }
  async crear(body:any,u:Usuario){
   const prioridad=prioridadValida(body.prioridad),precio=cobro(body);
   if(!Array.isArray(body.analisis)||body.analisis.length<1||body.analisis.length>100)throw new BadRequestException('Selecciona al menos un análisis.');
@@ -65,15 +82,14 @@ export class IrfmService {
   if(new Set(ids).size!==ids.length)throw new BadRequestException('Hay análisis duplicados.');
   const origen=u.area==='id'?'ID':u.area==='ventas'?'VENTAS':'IRFM';
   const token=texto(body.solicitud_token,64,true)!;
-  // UST significa exclusivamente muestras de Calidad; toda solicitud de este módulo es IRFM.
-  const marca='IRFM';
-  const row=await this.prisma.$transaction(async tx=>{
-   // Reintentos del mismo formulario no crean dobles folios.
+  const marca=origen==='ID'?'IRFM':marcaValida(body.marca??'IRFM');
+  const total=origen==='ID'?1:numeroMuestras(body.numero_muestras??1);
+  if(body.lote_registro_id!=null||body.agregar_a_lote!=null)throw new BadRequestException('Los lotes registrados están cerrados a nuevas muestras.');
+  const rows=await this.prisma.$transaction(async tx=>{
+   // El token identifica la solicitud completa; repetirla devuelve todas sus muestras.
    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${'irfm:'+u.personaId+':'+token}))::text`;
    const existente=await tx.irfm_muestras.findFirst({where:{solicitante_id:u.personaId,solicitud_token:token,...this.scope(u)},include:incluir});
-   if(existente)return existente;
-   // Compatibilidad con clientes anteriores: ausencia de ambos campos se registra como sin dato.
-   const cantidad=cantidadMuestra(body);
+   if(existente)return existente.lote_registro_id?tx.irfm_muestras.findMany({where:{lote_registro_id:existente.lote_registro_id,...this.scope(u)},include:incluir,orderBy:{numero_muestra_lote:'asc'}}):[existente];
    const solicitante=await tx.personas.findFirst({where:{id_Persona:u.personaId,estatus:'ACTIVO'},select:{nombre:true}});
    if(!solicitante)throw new BadRequestException('Solicitante no activo.');
    let clienteId:number, vendedorId:number|null=null, vendedorNombre:string|null=null, tipoAceite:string, origenId:number|null=null;
@@ -91,20 +107,28 @@ export class IrfmService {
    if(!cliente)throw new BadRequestException('Cliente no disponible para tu perfil.');
    const analisis=await tx.irfm_catalogo_analisis.findMany({where:{id:{in:ids},activo:true}});
    if(analisis.length!==ids.length)throw new BadRequestException('Algún análisis no está disponible.');
+   const registrado_en=new Date();
+   const lote=origen==='ID'?null:await this.crearLote(tx,marca,clienteId,cliente.nombre,total,registrado_en);
    const codigo_cliente=prefijo(cliente.nombre),codigo_solicitante=origen==='ID'?'IDI':origen==='IRFM'?'IRF':prefijo(solicitante.nombre);
-   // Contador por sigla: evita folios iguales si dos cuentas empiezan con las mismas 3 letras.
-   const [contador]=await tx.$queryRaw<{ultimo:number}[]>`INSERT INTO public.irfm_consecutivos(codigo_cliente,ultimo) VALUES(${codigo_cliente},1) ON CONFLICT(codigo_cliente) DO UPDATE SET ultimo=irfm_consecutivos.ultimo+1 RETURNING ultimo`;
-   const m=await tx.irfm_muestras.create({data:{
-    no_muestra:folio(contador.ultimo,codigo_cliente,codigo_solicitante,prioridad),consecutivo:contador.ultimo,codigo_cliente,codigo_solicitante,
-    cliente_id:clienteId,cliente_nombre:cliente.nombre,vendedor_id:vendedorId,vendedor_nombre:vendedorNombre,solicitante_id:u.personaId,solicitante_usuario:u.usuario,
-    origen,muestra_id_origen:origenId,marca,tipo_aceite:tipoAceite,lote:texto(body.lote,100,true)!,
-    unidad_operativa:texto(body.unidad_operativa,150),oilview:texto(body.oilview,100),prioridad,...cantidad,...precio,observaciones:texto(body.observaciones,4000),
-    solicitud_token:token, ejecuciones:{create:ids.map((id,i)=>{const p=analisis.find(x=>x.id===id)!;return {analisis_id:id,nombre:p.nombre,metodo:p.metodo,estandar_segundos:p.estandar_segundos,estandar_version:p.version,orden:i+1};})}
-   },include:incluir});
-   await this.tiempos.transicion(tx,this.ctx(m.id),'SOLICITADA');
-   await this.evento(tx,m.id,u,'REGISTRADA',{origen,folio:m.no_muestra,prioridad,analisis:ids,muestra_id_origen:origenId,...cantidad});
-   return m;
-  });this.avisar();return {success:true,data:row};
+   // Se conserva sin reiniciar el espacio de folios comerciales para no duplicar los históricos.
+   const [contador]=await tx.$queryRaw<{ultimo:number}[]>`INSERT INTO public.irfm_consecutivos(codigo_cliente,ultimo) VALUES(${codigo_cliente},${total}) ON CONFLICT(codigo_cliente) DO UPDATE SET ultimo=irfm_consecutivos.ultimo+${total} RETURNING ultimo`;
+   const muestras:Row[]=[];
+   for(let n=1;n<=total;n++){
+    const consecutivo=contador.ultimo-total+n;
+    const m=await tx.irfm_muestras.create({data:{
+     no_muestra:folio(consecutivo,codigo_cliente,codigo_solicitante,prioridad),consecutivo,codigo_cliente,codigo_solicitante,
+     cliente_id:clienteId,cliente_nombre:cliente.nombre,vendedor_id:vendedorId,vendedor_nombre:vendedorNombre,solicitante_id:u.personaId,solicitante_usuario:u.usuario,
+     origen,muestra_id_origen:origenId,marca,tipo_aceite:tipoAceite,lote:lote?.folio??null,
+     lote_registro_id:lote?.id??null,numero_muestra_lote:lote?n:null,id_laboratorio:lote?lote.folio+'-'+dosDigitos(n):null,registrado_en,
+     unidad_operativa:texto(body.unidad_operativa,150),oilview:texto(body.oilview,100),prioridad,...precio,observaciones:texto(body.observaciones,4000),
+     solicitud_token:n===1?token:null, ejecuciones:{create:ids.map((id,i)=>{const p=analisis.find(x=>x.id===id)!;return {analisis_id:id,nombre:p.nombre,metodo:p.metodo,estandar_segundos:p.estandar_segundos,estandar_version:p.version,orden:i+1};})}
+    },include:incluir});
+    await this.tiempos.transicion(tx,this.ctx(m.id),'SOLICITADA');
+    await this.evento(tx,m.id,u,'REGISTRADA',{origen,marca,folio:m.no_muestra,prioridad,analisis:ids,muestra_id_origen:origenId,lote:m.lote,anio_lote:lote?.anio??null,id_laboratorio:m.id_laboratorio,numero_muestra_lote:m.numero_muestra_lote,total_muestras:total});
+    muestras.push(m);
+   }
+   return muestras;
+  },{timeout:60000});this.avisar();return {success:true,data:rows[0],muestras:rows};
  }
  async listar(u:Usuario,q:any){
   const pagina=q.pagina?idValido(q.pagina):1;
@@ -170,18 +194,14 @@ export class IrfmService {
     const ahora=new Date();
     if(accion==='recibir'){
      if(m.estado!=='SOLICITADA')throw new ConflictException('La muestra ya fue recibida.');
-     const lab=texto(body.id_laboratorio,100,true)!;
+     const lab=m.lote_registro_id?m.id_laboratorio!:texto(body.id_laboratorio,100,true)!;
+     if(m.lote_registro_id&&body.id_laboratorio!=null&&body.id_laboratorio!==lab)throw new BadRequestException('El ID de laboratorio generado es inmutable.');
      await this.cambiar(tx,m,u,'RECIBIDA',{id_laboratorio:lab,recibido_en:ahora,oilview:texto(body.oilview,100)??m.oilview},{id_laboratorio:lab});
     }else if(accion==='prioridad'){
      const p=prioridadValida(body.prioridad),motivo=texto(body.motivo,1000,true);
      const nuevo=folio(m.consecutivo,m.codigo_cliente,m.codigo_solicitante,p);
      await tx.irfm_muestras.update({where:{id},data:{prioridad:p,no_muestra:nuevo}});
      await this.evento(tx,id,u,'PRIORIDAD_CAMBIADA',{anterior:m.prioridad,actual:p,folio_anterior:m.no_muestra,folio_nuevo:nuevo,motivo});
-    }else if(accion==='cantidad'){
-     if(u.area!=='irfm')throw new ForbiddenException('Solo IRFM puede modificar la cantidad.');
-     const cantidad=cantidadMuestra(body,true),motivo=texto(body.motivo,1000,true);
-     await tx.irfm_muestras.update({where:{id},data:cantidad});
-     await this.evento(tx,id,u,'CANTIDAD_MUESTRA_ACTUALIZADA',{anterior:{cantidad_muestra:m.cantidad_muestra?.toString()??null,unidad_muestra:m.unidad_muestra},actual:cantidad,motivo});
     }else if(accion==='cobro'){
      const precio=cobro(body);
      await tx.irfm_muestras.update({where:{id},data:precio});
@@ -222,6 +242,7 @@ export class IrfmService {
   if(isNaN(+desde)||isNaN(+hasta)||desde>=hasta)throw new BadRequestException('Rango de fechas inválido.');
   const pagina=q.pagina?idValido(q.pagina):1;
   const where:Prisma.irfm_muestrasWhereInput={...this.scope(u),registrado_en:{gte:desde,lt:hasta}};
+  where.marca=marcaValida(q.marca??'IRFM');
   const [data,total]=await this.prisma.$transaction([this.prisma.irfm_muestras.findMany({where,include:incluir,orderBy:[{registrado_en:'asc'},{id:'asc'}],take:200,skip:(pagina-1)*200}),this.prisma.irfm_muestras.count({where})]);
   return {success:true,data,total,pagina};
  }

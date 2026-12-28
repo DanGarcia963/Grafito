@@ -20,11 +20,11 @@ export class LaboratorioService {
   if(pagina>100000)throw new BadRequestException('Página inválida.');
   const prioridad=q.prioridad?prioridadValida(q.prioridad):null;
   const origen=q.origen||null;
-  if(origen&&!['UST','IRFM'].includes(origen))throw new BadRequestException('Origen inválido.');
+  if(origen&&!['UST','UST_SOLICITUD','IRFM'].includes(origen))throw new BadRequestException('Origen inválido.');
   const estado=texto(q.estado,24);
   const buscar=texto(q.q,150);
   const clausula=Prisma.sql`WHERE (${origen}::text IS NULL OR origen=${origen}) AND (${prioridad}::text IS NULL OR prioridad=${prioridad})
-    AND (${estado}::text IS NULL OR estado=${estado}) AND (${buscar}::text IS NULL OR strpos(lower(concat_ws(' ',folio,cliente,producto,lote)),lower(${buscar}))>0)`;
+    AND (${estado}::text IS NULL OR estado=${estado}) AND (${buscar}::text IS NULL OR strpos(lower(concat_ws(' ',folio,cliente,producto,lote,id_laboratorio,anio_lote)),lower(${buscar}))>0)`;
   const [data,totales,resumen]=await this.prisma.$transaction([
    this.prisma.$queryRaw<any[]>`SELECT * FROM public.laboratorio_cola ${clausula} ORDER BY prioridad,registrado_en,origen,id LIMIT 50 OFFSET ${(pagina-1)*50}`,
    this.prisma.$queryRaw<{total:number}[]>`SELECT count(*)::int AS total FROM public.laboratorio_cola ${clausula}`,
@@ -34,7 +34,7 @@ export class LaboratorioService {
  }
  async prioridad(origen:string,id:number,body:any,u:Usuario){
   this.exigir(u);
-  if(origen==='IRFM')return this.irfm.actualizar(id,'prioridad',body,{...u,area:'irfm'});
+  if(origen==='IRFM'||origen==='UST_SOLICITUD')return this.irfm.actualizar(id,'prioridad',body,{...u,area:'irfm'});
   if(origen!=='UST')throw new BadRequestException('Origen inválido.');
   const prioridad=prioridadValida(body.prioridad),motivo=texto(body.motivo,1000,true);
   const data=await this.prisma.$transaction(async tx=>{
@@ -54,7 +54,7 @@ export class LaboratorioService {
  }
  async tiemposMuestra(origen:string,id:number,u:Usuario){
   this.exigir(u);
-  if(origen==='IRFM'){
+  if(origen==='IRFM'||origen==='UST_SOLICITUD'){
    const r=await this.irfm.detalle(id,{...u,area:'irfm'});
    return {success:true,tramos:r.data.tramos,eventos:r.data.eventos};
   }
