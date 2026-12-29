@@ -7,7 +7,7 @@
 
 ## Datos y tiempos
 - La migración 20261223143000_laboratorio_integrado.sql agrega prioridad B por defecto y fecha de registro a muestras, y una vista de trabajos activos. No crea copias de muestras UST.
-- A/B/C y orden por registro ascendente; origen/id rompen empates. Se conservan los folios de Calidad, y la prioridad IRFM conserva el comportamiento de su folio.
+- AA/A/B/C y orden por registro ascendente; AA automática por cobro exclusivamente en nuevos lotes UST independientes e IRFM, sin modificar Calidad de producción ni I+D; origen/id rompen empates. Se conservan los folios de Calidad, y la prioridad IRFM conserva el comportamiento de su folio.
 - Las duraciones vienen de proceso_tramos; prioridad se audita en proceso_eventos. Calidad mantiene sus dictámenes, especificaciones, certificados y KPI.
 - La cola distingue Calidad UST (producción, origen técnico UST), solicitudes independientes UST (UST_SOLICITUD) e IRFM. Los dos últimos flujos se gestionan desde el módulo de laboratorio y no requieren órdenes de producción. I+D conserva su muestra de origen y queda sin lote. Los indicadores se separan por marca; Calidad conserva sus propios indicadores.
 - Los parámetros de Calidad de producción son las especificaciones vigentes del producto; la elección y captura real se hace en Calidad. Las solicitudes independientes UST e IRFM comparten el catálogo de laboratorio.

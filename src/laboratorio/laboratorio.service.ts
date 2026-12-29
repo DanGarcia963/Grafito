@@ -4,7 +4,7 @@ import { PrismaService } from '../prisma.service';
 import { Usuario } from '../auth/auth.service';
 import { TrazabilidadService } from '../trazabilidad/trazabilidad.service';
 import { EventsGateway } from '../events.gateway';
-import { idValido, prioridadValida, texto } from '../irfm/irfm.logic';
+import { idValido, prioridadValida, prioridadConsultaValida, texto } from '../irfm/irfm.logic';
 import { IrfmService } from '../irfm/irfm.service';
 
 export function laboratorioAutorizado(u:Usuario) {
@@ -18,7 +18,7 @@ export class LaboratorioService {
   this.exigir(u);
   const pagina=q.pagina?idValido(q.pagina):1;
   if(pagina>100000)throw new BadRequestException('Página inválida.');
-  const prioridad=q.prioridad?prioridadValida(q.prioridad):null;
+  const prioridad=q.prioridad?prioridadConsultaValida(q.prioridad):null;
   const origen=q.origen||null;
   if(origen&&!['UST','UST_SOLICITUD','IRFM'].includes(origen))throw new BadRequestException('Origen inválido.');
   const estado=texto(q.estado,24);
@@ -26,7 +26,7 @@ export class LaboratorioService {
   const clausula=Prisma.sql`WHERE (${origen}::text IS NULL OR origen=${origen}) AND (${prioridad}::text IS NULL OR prioridad=${prioridad})
     AND (${estado}::text IS NULL OR estado=${estado}) AND (${buscar}::text IS NULL OR strpos(lower(concat_ws(' ',folio,cliente,producto,lote,id_laboratorio,anio_lote)),lower(${buscar}))>0)`;
   const [data,totales,resumen]=await this.prisma.$transaction([
-   this.prisma.$queryRaw<any[]>`SELECT * FROM public.laboratorio_cola ${clausula} ORDER BY prioridad,registrado_en,origen,id LIMIT 50 OFFSET ${(pagina-1)*50}`,
+   this.prisma.$queryRaw<any[]>`SELECT * FROM public.laboratorio_cola ${clausula} ORDER BY CASE prioridad WHEN 'AA' THEN 0 WHEN 'A' THEN 1 WHEN 'B' THEN 2 ELSE 3 END,registrado_en,origen,id LIMIT 50 OFFSET ${(pagina-1)*50}`,
    this.prisma.$queryRaw<{total:number}[]>`SELECT count(*)::int AS total FROM public.laboratorio_cola ${clausula}`,
    this.prisma.$queryRaw<{origen:string,total:number}[]>`SELECT origen,count(*)::int AS total FROM public.laboratorio_cola GROUP BY origen`
   ]);
