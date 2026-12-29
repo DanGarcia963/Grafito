@@ -5,7 +5,7 @@ import { PrismaService } from '../prisma.service';
 import { Usuario } from '../auth/auth.service';
 import { TrazabilidadService } from '../trazabilidad/trazabilidad.service';
 import { EventsGateway } from '../events.gateway';
-import { cobro, estadosFinales, folio, idValido, prefijo, prioridadValida, texto, marcaValida, numeroMuestras, fechaLote, folioLote, dosDigitos, siglasCandidatas, type MarcaLaboratorio } from './irfm.logic';
+import { cobro, estadosFinales, folio, idValido, prefijo, prioridadValida, prioridadConsultaValida, numeroCobrables, texto, marcaValida, numeroMuestras, fechaLote, folioLote, dosDigitos, siglasCandidatas, type MarcaLaboratorio } from './irfm.logic';
 
 const incluir = { lote_registro:{select:{id:true,anio:true,sigla:true,total_muestras:true}}, ejecuciones: { orderBy:{orden:'asc' as const} }, muestra_origen:{select:{id_Muestra:true,no_Muestra:true}} } satisfies Prisma.irfm_muestrasInclude;
 type Row = Prisma.irfm_muestrasGetPayload<{include:typeof incluir}>;
@@ -76,7 +76,7 @@ export class IrfmService {
   return tx.irfm_lotes.create({data:{marca,anio,cliente_id:clienteId,sigla:asignacion.sigla,consecutivo_cliente,consecutivo_ust,folio:lote,total_muestras:total,registrado_en}});
  }
  async crear(body:any,u:Usuario){
-  const prioridad=prioridadValida(body.prioridad),precio=cobro(body);
+  const prioridadBase=prioridadValida(body.prioridad),precio=cobro(body);
   if(!Array.isArray(body.analisis)||body.analisis.length<1||body.analisis.length>100)throw new BadRequestException('Selecciona al menos un análisis.');
   const ids=body.analisis.map(idValido) as number[];
   if(new Set(ids).size!==ids.length)throw new BadRequestException('Hay análisis duplicados.');
@@ -84,6 +84,7 @@ export class IrfmService {
   const token=texto(body.solicitud_token,64,true)!;
   const marca=origen==='ID'?'IRFM':marcaValida(body.marca??'IRFM');
   const total=origen==='ID'?1:numeroMuestras(body.numero_muestras??1);
+  const nCobrables=numeroCobrables(body,total);
   if(body.lote_registro_id!=null||body.agregar_a_lote!=null)throw new BadRequestException('Los lotes registrados están cerrados a nuevas muestras.');
   const rows=await this.prisma.$transaction(async tx=>{
    // El token identifica la solicitud completa; repetirla devuelve todas sus muestras.
@@ -115,16 +116,18 @@ export class IrfmService {
    const muestras:Row[]=[];
    for(let n=1;n<=total;n++){
     const consecutivo=contador.ultimo-total+n;
+    const precioMuestra=n<=nCobrables?precio:{cobrable:false,importe:null,moneda:null};
+    const prioridad=lote&&precioMuestra.cobrable?'AA':prioridadBase;
     const m=await tx.irfm_muestras.create({data:{
      no_muestra:folio(consecutivo,codigo_cliente,codigo_solicitante,prioridad),consecutivo,codigo_cliente,codigo_solicitante,
      cliente_id:clienteId,cliente_nombre:cliente.nombre,vendedor_id:vendedorId,vendedor_nombre:vendedorNombre,solicitante_id:u.personaId,solicitante_usuario:u.usuario,
      origen,muestra_id_origen:origenId,marca,tipo_aceite:tipoAceite,lote:lote?.folio??null,
      lote_registro_id:lote?.id??null,numero_muestra_lote:lote?n:null,id_laboratorio:lote?lote.folio+'-'+dosDigitos(n):null,registrado_en,
-     unidad_operativa:texto(body.unidad_operativa,150),oilview:texto(body.oilview,100),prioridad,...precio,observaciones:texto(body.observaciones,4000),
+     unidad_operativa:texto(body.unidad_operativa,150),oilview:texto(body.oilview,100),prioridad,prioridad_base_lote:lote?prioridadBase:null,...precioMuestra,observaciones:texto(body.observaciones,4000),
      solicitud_token:n===1?token:null, ejecuciones:{create:ids.map((id,i)=>{const p=analisis.find(x=>x.id===id)!;return {analisis_id:id,nombre:p.nombre,metodo:p.metodo,estandar_segundos:p.estandar_segundos,estandar_version:p.version,orden:i+1};})}
     },include:incluir});
     await this.tiempos.transicion(tx,this.ctx(m.id),'SOLICITADA');
-    await this.evento(tx,m.id,u,'REGISTRADA',{origen,marca,folio:m.no_muestra,prioridad,analisis:ids,muestra_id_origen:origenId,lote:m.lote,anio_lote:lote?.anio??null,id_laboratorio:m.id_laboratorio,numero_muestra_lote:m.numero_muestra_lote,total_muestras:total});
+    await this.evento(tx,m.id,u,'REGISTRADA',{origen,marca,folio:m.no_muestra,prioridad,prioridad_base_lote:m.prioridad_base_lote,cobrable:m.cobrable,analisis:ids,muestra_id_origen:origenId,lote:m.lote,anio_lote:lote?.anio??null,id_laboratorio:m.id_laboratorio,numero_muestra_lote:m.numero_muestra_lote,total_muestras:total});
     muestras.push(m);
    }
    return muestras;
@@ -136,11 +139,11 @@ export class IrfmService {
   if(q.muestra_id_origen)base.muestra_id_origen=idValido(q.muestra_id_origen);
   const buscar=texto(q.q,150);
   if(buscar)base.OR=['no_muestra','cliente_nombre','tipo_aceite','lote','id_laboratorio','vendedor_nombre'].map(c=>({[c]:{contains:buscar,mode:'insensitive'}}));
-  if(q.prioridad)base.prioridad=prioridadValida(q.prioridad);
+  if(q.prioridad)base.prioridad=prioridadConsultaValida(q.prioridad);
   if(q.marca){if(!['UST','IRFM'].includes(q.marca))throw new BadRequestException('Marca inválida.');base.marca=q.marca;}
   const where:Prisma.irfm_muestrasWhereInput={...base, estado:q.historial==='true'?{in:estadosFinales}:{notIn:estadosFinales}};
   const [data,total,conteos]=await this.prisma.$transaction([
-   this.prisma.irfm_muestras.findMany({where,include:incluir,orderBy:q.historial==='true'?[{registrado_en:'desc'},{id:'desc'}]:[{prioridad:'asc'},{registrado_en:'asc'},{id:'asc'}],skip:(pagina-1)*50,take:50}),
+   this.prisma.irfm_muestras.findMany({where,include:incluir,orderBy:q.historial==='true'?[{registrado_en:'desc'},{id:'desc'}]:[{prioridad_orden:'asc'},{registrado_en:'asc'},{id:'asc'}],skip:(pagina-1)*50,take:50}),
    this.prisma.irfm_muestras.count({where}),
    this.prisma.irfm_muestras.groupBy({by:['estado','prioridad'],where:base,_count:{_all:true}})
   ]);
@@ -199,13 +202,18 @@ export class IrfmService {
      await this.cambiar(tx,m,u,'RECIBIDA',{id_laboratorio:lab,recibido_en:ahora,oilview:texto(body.oilview,100)??m.oilview},{id_laboratorio:lab});
     }else if(accion==='prioridad'){
      const p=prioridadValida(body.prioridad),motivo=texto(body.motivo,1000,true);
+     if(m.prioridad==='AA')throw new ConflictException('AA se asigna por cobro. Retira el cobro para recuperar la prioridad original del lote.');
      const nuevo=folio(m.consecutivo,m.codigo_cliente,m.codigo_solicitante,p);
      await tx.irfm_muestras.update({where:{id},data:{prioridad:p,no_muestra:nuevo}});
      await this.evento(tx,id,u,'PRIORIDAD_CAMBIADA',{anterior:m.prioridad,actual:p,folio_anterior:m.no_muestra,folio_nuevo:nuevo,motivo});
     }else if(accion==='cobro'){
      const precio=cobro(body);
-     await tx.irfm_muestras.update({where:{id},data:precio});
+     // Las solicitudes históricas y las de I+D no participan en la regla AA.
+     const p=m.prioridad_base_lote?(precio.cobrable?'AA':m.cobrable?m.prioridad_base_lote:m.prioridad):m.prioridad;
+     const nuevo=p===m.prioridad?m.no_muestra:folio(m.consecutivo,m.codigo_cliente,m.codigo_solicitante,p);
+     await tx.irfm_muestras.update({where:{id},data:{...precio,prioridad:p,no_muestra:nuevo}});
      await this.evento(tx,id,u,'COBRO_ACTUALIZADO',{anterior:{cobrable:m.cobrable,importe:m.importe?.toString(),moneda:m.moneda},actual:precio});
+     if(p!==m.prioridad)await this.evento(tx,id,u,'PRIORIDAD_CAMBIADA',{anterior:m.prioridad,actual:p,folio_anterior:m.no_muestra,folio_nuevo:nuevo,motivo:precio.cobrable?'Cobro asignado':'Cobro retirado; se restaura la prioridad original del lote'});
     }else if(accion==='liberar'){
      if(m.estado!=='LISTA_LIBERACION'||!m.ejecuciones.length||m.ejecuciones.some(e=>!e.fin))throw new ConflictException('Termina todos los análisis solicitados antes de liberar.');
      await this.cambiar(tx,m,u,'LIBERADA',{liberado_en:ahora,observaciones_irfm:texto(body.observaciones,4000),disposicion:texto(body.disposicion,150)});

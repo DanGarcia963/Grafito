@@ -37,6 +37,10 @@ test('IRFM: migración, FIFO, folios, acceso, catálogo, I+D, tiempos y liberaci
  await pg.query(`INSERT INTO irfm_muestras(no_muestra,consecutivo,codigo_cliente,codigo_solicitante,cliente_id,cliente_nombre,solicitante_id,solicitante_usuario,origen,marca,tipo_aceite,lote,prioridad,estado,id_laboratorio,registrado_en,cantidad_muestra,unidad_muestra)
  VALUES ('001-HIS-IRF-B',1,'HIS','IRF',$1,'Histórico',$1,'hist','IRFM','IRFM','aceite','LOTE-HIST','B','CANCELADA','ID-HIST','2025-01-01',500,'mL')`,[legId]);
  await pg.exec(readFileSync('supabase/migrations/20261228194001_laboratorio_lotes_anuales.sql','utf8'));
+ const snapshot=(await pg.query("SELECT to_jsonb(m) AS fila FROM irfm_muestras m WHERE no_muestra='001-HIS-IRF-B'")).rows[0].fila;
+ await pg.exec(readFileSync('supabase/migrations/20261229152005_laboratorio_prioridad_aa.sql','utf8'));
+ const after=(await pg.query("SELECT to_jsonb(m)-'prioridad_base_lote'-'prioridad_orden' AS fila FROM irfm_muestras m WHERE no_muestra='001-HIS-IRF-B'")).rows[0].fila;
+ assert.deepEqual(after,snapshot);
  const historico=(await pg.query("SELECT lote,id_laboratorio,cantidad_muestra::text,unidad_muestra,lote_registro_id FROM irfm_muestras WHERE no_muestra='001-HIS-IRF-B'")).rows[0];
  assert.deepEqual(historico,{lote:'LOTE-HIST',id_laboratorio:'ID-HIST',cantidad_muestra:'500.000',unidad_muestra:'mL',lote_registro_id:null});
  // PGlite adapter returns PostgreSQL timestamptz text, normalize to RFC3339
@@ -120,12 +124,33 @@ test('IRFM: migración, FIFO, folios, acceso, catálogo, I+D, tiempos y liberaci
   assert.equal((await service.listar(l,{})).data[0].no_muestra,'001-KIM-ELE-A');
   await service.actualizar(a.id,'cobro',{cobrable:true,importe:'123.45',moneda:'MXN'},l);
   assert.equal((await service.detalle(a.id,e)).data.importe.toString(),'123.45');
+  assert.equal((await service.detalle(a.id,e)).data.prioridad,'AA');
+  assert.equal((await service.listar(l,{})).data[0].id,a.id);
+  assert.equal((await service.actualizar(a.id,'cobro',{cobrable:false},l)).data.prioridad,'C');
+  assert.equal((await service.detalle(a.id,e)).data.id_laboratorio,a.id_laboratorio);
   await service.actualizar(b.id,'cancelar',{motivo:'Cancelada por laboratorio'},l);
   assert.equal((await service.detalle(b.id,e)).data.estado,'CANCELADA');
   // Mismo cliente, contadores separados por marca. Una solicitud genera un solo lote
   // con cinco folios comerciales, cinco ejecuciones independientes e ID inmutables.
-  const bulk={...body(kim,'B','bulk'),marca:'IRFM',numero_muestras:5};
+  const bulk={...body(kim,'B','bulk'),marca:'IRFM',numero_muestras:5,cobrable:true,numero_muestras_cobrables:2,importe:'150.00',moneda:'MXN'};
   const {muestras:grupo}=await service.crear(bulk,e);
+  assert.deepEqual(grupo.map(x=>x.prioridad),['AA','AA','B','B','B']);
+  assert.deepEqual(grupo.map(x=>x.prioridad_base_lote),['B','B','B','B','B']);
+  assert.deepEqual(grupo.map(x=>x.cobrable),[true,true,false,false,false]);
+  assert(grupo.slice(0,2).every(x=>x.no_muestra.endsWith('-AA')&&x.importe.toString()==='150'));
+  assert(grupo.slice(2).every(x=>x.no_muestra.endsWith('-B')&&x.importe===null&&x.moneda===null));
+  const idsAA=grupo.slice(0,2).map(x=>x.id);
+  assert.deepEqual((await service.listar(l,{prioridad:'AA'})).data.map(x=>x.id),idsAA);
+  assert.deepEqual((await service.listar(l,{})).data.slice(0,2).map(x=>x.id),idsAA);
+  assert.deepEqual((await integrado.cola({},dual)).data.slice(0,2).map(x=>x.id),idsAA);
+  assert.equal((await integrado.cola({prioridad:'AA'},dual)).total,2);
+  await assert.rejects(integrado.prioridad('UST',calidad.id_Muestra,{prioridad:'AA',motivo:'No permitido'},dual));
+  await assert.rejects(service.actualizar(grupo[0].id,'prioridad',{prioridad:'A',motivo:'No permitido mientras cobrable'},l));
+  await assert.rejects(service.actualizar(grupo[2].id,'prioridad',{prioridad:'AA',motivo:'No asignación manual'},l));
+  await assert.rejects(service.crear({...bulk,prioridad:'AA',solicitud_token:'invalid-aa'},e));
+  for(const n of [0,-1,1.5,6,'abc',null])await assert.rejects(service.crear({...bulk,numero_muestras_cobrables:n,solicitud_token:'invalid-cobro'},e));
+  await assert.rejects(service.crear({...bulk,cobrable:false,numero_muestras_cobrables:1,solicitud_token:'invalid-cobro'},e));
+  await assert.rejects(pg.query("UPDATE irfm_muestras SET prioridad='AA' WHERE id=$1",[grupo[2].id]));
   assert.equal(grupo.length,5);assert.equal(grupo[0].lote.slice(-5),'KIM01');
   assert.deepEqual(grupo.map(x=>x.id_laboratorio),Array.from({length:5},(_,k)=>grupo[0].lote+'-0'+(k+1)));
   assert.equal(new Set(grupo.map(x=>x.no_muestra)).size,5);
@@ -134,10 +159,21 @@ test('IRFM: migración, FIFO, folios, acceso, catálogo, I+D, tiempos y liberaci
   await service.actualizar(grupo[0].id,'recibir',{},l);
   assert.equal((await service.detalle(grupo[1].id,e)).data.estado,'SOLICITADA');
   assert.equal((await service.detalle(grupo[0].id,e)).data.estado,'RECIBIDA');
-  await service.actualizar(grupo[0].id,'prioridad',{prioridad:'A',motivo:'Urgente'},l);
+  await service.actualizar(grupo[2].id,'prioridad',{prioridad:'A',motivo:'Urgente'},l);
+  const leerGrupo=()=>Promise.all(grupo.map(async x=>(await service.detalle(x.id,l)).data));
+  assert.deepEqual((await leerGrupo()).map(x=>x.prioridad),['AA','AA','A','B','B']);
+  await service.actualizar(grupo[0].id,'cobro',{cobrable:false},l);
+  assert.deepEqual((await leerGrupo()).map(x=>x.prioridad),['B','AA','A','B','B']);
+  await service.actualizar(grupo[2].id,'cobro',{cobrable:true,importe:'150.00',moneda:'MXN'},l);
+  await service.actualizar(grupo[2].id,'cobro',{cobrable:false},l);
+  assert.deepEqual((await leerGrupo()).map(x=>x.prioridad),['B','AA','B','B','B']);
+  assert.deepEqual((await leerGrupo()).map(x=>x.id_laboratorio),grupo.map(x=>x.id_laboratorio));
+  assert.equal((await service.detalle(grupo[0].id,l)).data.importe,null);
+  assert((await service.detalle(grupo[0].id,l)).data.eventos.some(x=>x.accion==='PRIORIDAD_CAMBIADA'));
   assert.equal((await service.detalle(grupo[0].id,e)).data.id_laboratorio,grupo[0].id_laboratorio);
   assert.equal((await service.listar(e,{marca:'IRFM'})).data.filter(x=>x.lote_registro_id===grupo[0].lote_registro_id).length,5);
-  const nuevoUST=await submit(m,{...body(gkn,'B','ust-otro'),marca:'UST'});
+  const nuevoUST=await submit(m,{...body(gkn,'B','ust-otro'),marca:'UST',cobrable:true,importe:'100',moneda:'MXN',numero_muestras_cobrables:1});
+  assert.equal(nuevoUST.prioridad,'AA');
   assert.equal(nuevoUST.lote,'UST03/GK01');
   // Año anterior, mismo folio UST: las dos identidades quedan separadas por el año.
   const actual=fechaLote(new Date()).anio;
@@ -149,6 +185,16 @@ test('IRFM: migración, FIFO, folios, acceso, catálogo, I+D, tiempos y liberaci
   const otro=await submit(e,{...body(kim2,'B','colision'),marca:'UST'});
   assert.notEqual(otro.lote_registro.sigla,a.lote_registro.sigla);
   assert.match(otro.lote,/^UST04\/[A-Z]{2}01$/);
+  const all=await service.crear({...body(kim2,'A','all'),marca:'UST',numero_muestras:3,cobrable:true,numero_muestras_cobrables:3,importe:'10',moneda:'MXN'},e);
+  assert.deepEqual(all.muestras.map(x=>x.prioridad),['AA','AA','AA']);
+  const none=await service.crear({...body(kim2,'C','none'),marca:'IRFM',numero_muestras:3,numero_muestras_cobrables:0},e);
+  assert.deepEqual(none.muestras.map(x=>x.prioridad),['C','C','C']);
+  assert.equal((await service.actualizar(interna.id,'cobro',{cobrable:true,importe:'10',moneda:'MXN'},l)).data.prioridad,'B');
+  // Un histórico cobrable no se reclasifica ni después de cambiar su importe.
+  await pg.query("UPDATE irfm_muestras SET estado='SOLICITADA',cobrable=true,importe=10,moneda='MXN' WHERE no_muestra='001-HIS-IRF-B'");
+  const hist=(await p.irfm_muestras.findUnique({where:{no_muestra:'001-HIS-IRF-B'}}));
+  assert.equal(hist.prioridad_base_lote,null);
+  assert.equal((await service.actualizar(hist.id,'cobro',{cobrable:true,importe:'20',moneda:'MXN'},l)).data.prioridad,'B');
   const report=(await service.reporte(l,{desde:new Date(Date.UTC(actual,0,1)).toISOString(),hasta:new Date(Date.UTC(actual+1,0,1)).toISOString(),marca:'UST'})).data;
   assert(report.length>0&&report.every(x=>x.marca==='UST'));
   const [sec]=await pg.query("select relrowsecurity, has_table_privilege('anon','public.irfm_muestras','SELECT') as anon_lee from pg_class where relname='irfm_muestras'").then(x=>x.rows);

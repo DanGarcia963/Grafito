@@ -7,6 +7,19 @@ export function prioridadValida(v: unknown) {
   if (v !== 'A' && v !== 'B' && v !== 'C') throw new BadRequestException('Prioridad A, B o C requerida.');
   return v;
 }
+// AA es automática; sólo se permite seleccionarla como filtro de consulta.
+export function prioridadConsultaValida(v:unknown) {
+  return v==='AA'?'AA':prioridadValida(v);
+}
+export function numeroCobrables(body:any,total:number):number {
+  const v=body.numero_muestras_cobrables;
+  // Compatibilidad con clientes anteriores: su casilla significaba todo el lote.
+  if(v===undefined)return body.cobrable?total:0;
+  const n=typeof v==='number'?v:typeof v==='string'&&/^\d+$/.test(v)?Number(v):NaN;
+  if(!Number.isSafeInteger(n)||n<0||n>total||(body.cobrable?n===0:n!==0))
+    throw new BadRequestException('La cantidad cobrable debe ser un entero válido, no mayor que el total de muestras, y coincidir con la opción de cobro.');
+  return n;
+}
 export function folio(consecutivo:number, cliente:string, solicitante:string, prioridad:string) {
   return `${String(consecutivo).padStart(3,'0')}-${cliente}-${solicitante}-${prioridad}`;
 }
