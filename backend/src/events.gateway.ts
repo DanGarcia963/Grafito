@@ -26,5 +26,9 @@ export class EventsGateway implements OnGatewayConnection {
   // Las pantallas recuperan datos autorizados desde el API al recibir esta señal.
   this.server?.to(areas).emit(evento,data);
   this.server?.to(areas).emit(evento.startsWith('ID_')?'ID_TRAZABILIDAD_ACTUALIZADA':'TRAZABILIDAD_ACTUALIZADA',data);
+  // Las posiciones cambian también con el trabajo de Calidad. Ventas sólo
+  // recibe una señal vacía para volver a consultar sus propias muestras.
+  if(evento==='MUESTRA_CREADA'||evento==='MUESTRA_ACTUALIZADA')
+   this.server?.to('ventas').emit('LABORATORIO_COLA_ACTUALIZADA',{});
  }
 }

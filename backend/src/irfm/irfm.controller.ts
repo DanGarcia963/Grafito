@@ -10,7 +10,7 @@ export class IrfmController {
  constructor(private service:IrfmService){}
  @Get('catalogos') catalogos(@Req() req:any){return this.service.catalogos(req.usuario);}
  @Areas('irfm') @Put('catalogo') guardar(@Body() body:any,@Req() req:any){return this.service.guardarCatalogo(body,req.usuario);}
- @Get('muestras') listar(@Query() q:any,@Req() req:any){return this.service.listar(req.usuario,q);}
+ @Get('muestras') @Header('Cache-Control','private, no-store') listar(@Query() q:any,@Req() req:any){return this.service.listar(req.usuario,q);}
  @Post('muestras') crear(@Body() body:any,@Req() req:any){return this.service.crear(body,req.usuario);}
  @Get('muestras/:id') detalle(@Param('id',ParseIntPipe) id:number,@Req() req:any){return this.service.detalle(id,req.usuario);}
  @Get('muestras/:id/reportes') @Header('Cache-Control','private, no-store')
