@@ -12,7 +12,7 @@ const { AuthService } = require('../dist/auth/auth.service');
 const { LaboratorioService } = require('../dist/laboratorio/laboratorio.service');
 const { EventsGateway } = require('../dist/events.gateway');
 const { randomBytes, scryptSync } = require('node:crypto');
-const { fechaLote,folioLote,siglasCandidatas,precioIrfm,aceitesLote }=require('../dist/irfm/irfm.logic');
+const { fechaLote,folioLote,siglasCandidatas,precioIrfm,aceitesLote,resolverAceites }=require('../dist/irfm/irfm.logic');
 test('Nomenclatura anual y fecha civil de México',()=>{
  assert.deepEqual(fechaLote(new Date('2027-01-01T05:59:59Z')),{anio:2026,fecha:'311226'});
  assert.deepEqual(fechaLote(new Date('2027-01-01T06:00:00Z')),{anio:2027,fecha:'010127'});
@@ -29,7 +29,13 @@ test('Cálculo exacto del importe IRFM y validación de los grupos de aceite',()
  for(const x of [-1,1.1,3,'x',null,undefined])assert.throws(()=>precioIrfm({...base,numero_muestras_urgentes:x},2));
  assert.throws(()=>precioIrfm({...base,importe_ordinario:'999999999999.99',importe_urgencia:'0.01'},2));
  assert.throws(()=>precioIrfm({...base,importe_urgencia:'0'},2));
- assert.deepEqual(aceitesLote({grupos_aceite:[{tipo_aceite:'Aceite A',cantidad:'2'},{tipo_aceite:'Aceite B',cantidad:1}]},3),['Aceite A','Aceite A','Aceite B']);
+ const productos=[{id_Produc_Mater:1,nombre_Producto:'Aceite A'},{id_Produc_Mater:2,nombre_Producto:'Aceite B'}];
+ const referencias=aceitesLote({grupos_aceite:[{producto_id:'1',cantidad:'2'},{producto_id:2,cantidad:1}]},3);
+ assert.deepEqual(resolverAceites(referencias,productos),[productos[0],productos[0],productos[1]]);
+ assert.deepEqual(resolverAceites(aceitesLote({tipo_aceite:' ÁCEITE  A '},1),productos),[productos[0]]);
+ assert.throws(()=>resolverAceites(aceitesLote({tipo_aceite:'otro'},1),productos));
+ assert.throws(()=>resolverAceites(aceitesLote({producto_id:999,tipo_aceite:'Aceite A'},1),productos));
+ assert.throws(()=>resolverAceites(aceitesLote({tipo_aceite:'Aceite A'},1),[...productos,{id_Produc_Mater:3,nombre_Producto:'ACEITE A'}]));
  assert.throws(()=>aceitesLote({grupos_aceite:[{tipo_aceite:'Aceite A',cantidad:2}]},3));
  assert.throws(()=>aceitesLote({grupos_aceite:[{tipo_aceite:'',cantidad:3}]},3));
 });
@@ -82,14 +88,21 @@ test('IRFM: migración, FIFO, folios, acceso, catálogo, I+D, tiempos y liberaci
   const [elena,mauricio,lab,idi,kim,gkn]=await (async()=>{const arr=[];for(const [nombre,tipo_persona] of [['Elena','VENDEDOR'],['Mauricio','VENDEDOR'],['Laboratorio','LABORATORISTA'],['Investigacion','LABORATORISTA'],['KIMEX','CLIENTE'],['GKN','CLIENTE']])arr.push(await p.personas.create({data:{nombre,tipo_persona}}));return arr;})();
   const u=(persona,area)=>({usuario:persona.nombre,personaId:persona.id_Persona,area});
   const e=u(elena,'ventas'),m=u(mauricio,'ventas'),l=u(lab,'irfm'),i=u(idi,'id');
-  const cat=(await service.catalogos(l)).analisis[0];
-  const body=(cliente,prioridad,token,analisis=[cat.id])=>({cliente_id:cliente.id_Persona,tipo_aceite:'HIDRAULICO ISO 46',prioridad,solicitud_token:token,analisis,cobrable:false,marca:cliente===kim?'UST':'IRFM',numero_muestras:1,numero_muestras_urgentes:0,importe_ordinario:'100',moneda:'MXN'});
+  const prodH=await p.productos_materiales.create({data:{nombre_Producto:'HIDRAULICO',UM:'Litros'}});
+  const prodE=await p.productos_materiales.create({data:{nombre_Producto:'ENGRANAJES',UM:'Litros'}});
+  const catalogos=await service.catalogos(e);
+  assert.deepEqual(catalogos.productos,[{id_Produc_Mater:prodE.id_Produc_Mater,nombre_Producto:'ENGRANAJES'},{id_Produc_Mater:prodH.id_Produc_Mater,nombre_Producto:'HIDRAULICO'}]);
+  const cat=catalogos.analisis[0];
+  const body=(cliente,prioridad,token,analisis=[cat.id])=>({cliente_id:cliente.id_Persona,producto_id:prodH.id_Produc_Mater,prioridad,solicitud_token:token,analisis,cobrable:false,marca:cliente===kim?'UST':'IRFM',numero_muestras:1,numero_muestras_urgentes:0,importe_ordinario:'100',moneda:'MXN'});
   const submit=async(u,b)=>(await service.crear(b,u)).data;
   const a=await submit(e,body(kim,'C','1')), b=await submit(e,body(kim,'C','2')), c=await submit(m,body(gkn,'A','3')), d=await submit(m,body(gkn,'A','4')), f=await submit(m,body(gkn,'C','5'));
   assert.equal(f.prioridad,'A');assert.equal(f.cobrable,true);assert.equal(f.importe.toString(),'100');
   await service.actualizar(f.id,'prioridad',{prioridad:'C',motivo:'Ajuste individual permitido'},l);
   assert.deepEqual((await service.listar(l,{})).data.map(x=>x.no_muestra),['001-GKN-MAU-A','002-GKN-MAU-A','001-KIM-ELE-C','002-KIM-ELE-C','003-GKN-MAU-C']);
   assert.equal((await submit(e,body(kim,'C','1'))).id,a.id);
+  assert.equal(a.tipo_aceite,'HIDRAULICO');
+  await assert.rejects(service.crear({...body(kim,'C','unknown-product'),producto_id:999999},e),/catálogo de productos/);
+  await assert.rejects(service.crear({...body(kim,'C','unknown-name'),producto_id:undefined,tipo_aceite:'No existe'},e),/catálogo de productos/);
   assert.equal(a.marca,'UST');assert.equal(a.lote,'UST01/KI01');assert.equal(a.id_laboratorio,'UST01/KI01-01');
   assert.equal(b.lote,'UST02/KI02');
   assert.equal(c.marca,'IRFM');assert.match(c.lote,/^\d{6}-GKN01$/);
@@ -109,7 +122,7 @@ test('IRFM: migración, FIFO, folios, acceso, catálogo, I+D, tiempos y liberaci
   const producto=await p.productos_materiales.create({data:{nombre_Producto:'Aceite prueba',UM:'Kilogramos'}});
   const origen=await p.muestras.create({data:{producto_id:producto.id_Produc_Mater,cliente_id:kim.id_Persona,vendedor_id:elena.id_Persona,fecha_Toma:new Date(),area_Muestra:'INVESTIGACION_DESARROLLO',no_Muestra:'ID-ORIGINAL'}});
   const interna=await submit(i,{muestra_id_origen:origen.id_Muestra,prioridad:'B',solicitud_token:'int',analisis:[nuevo.id,cat.id],cobrable:false});
-  assert.equal(interna.lote,null);assert.equal(interna.lote_registro_id,null);assert.equal(interna.id_laboratorio,null);
+  assert.equal(interna.tipo_aceite,'Aceite prueba');assert.equal(interna.lote,null);assert.equal(interna.lote_registro_id,null);assert.equal(interna.id_laboratorio,null);
   assert.equal(interna.no_muestra,'003-KIM-IDI-B'); assert.equal(interna.vendedor_id,elena.id_Persona);
   assert.equal((await service.detalle(interna.id,i)).data.muestra_origen.no_Muestra,'ID-ORIGINAL');
   assert.equal((await p.muestras.findUnique({where:{id_Muestra:origen.id_Muestra}})).estado_Muestra,'PENDIENTE');
@@ -190,7 +203,7 @@ test('IRFM: migración, FIFO, folios, acceso, catálogo, I+D, tiempos y liberaci
   assert.equal((await verificarPosiciones(e,{historial:'true'})).find(x=>x.id===b.id).posicion_cola_laboratorio,null);
   // Mismo cliente, contadores separados por marca. Una solicitud genera un solo lote
   // con cinco folios comerciales, cinco ejecuciones independientes e ID inmutables.
-  const bulk={...body(kim,'A','bulk'),marca:'IRFM',numero_muestras:5,cobrable:true,numero_muestras_urgentes:2,importe_ordinario:'100',importe_urgencia:'50',moneda:'MXN',grupos_aceite:[{tipo_aceite:'HIDRAULICO',cantidad:3},{tipo_aceite:'ENGRANAJES',cantidad:2}]};
+  const bulk={...body(kim,'A','bulk'),marca:'IRFM',numero_muestras:5,cobrable:true,numero_muestras_urgentes:2,importe_ordinario:'100',importe_urgencia:'50',moneda:'MXN',grupos_aceite:[{producto_id:prodH.id_Produc_Mater,tipo_aceite:'IGNORAR TEXTO',cantidad:3},{producto_id:prodE.id_Produc_Mater,cantidad:2}]};
   const {muestras:grupo}=await service.crear(bulk,e);
   assert.deepEqual(grupo.map(x=>x.prioridad),['AA','AA','A','A','A']);
   assert.deepEqual(grupo.map(x=>x.prioridad_base_lote),['A','A',null,null,null]);
@@ -212,7 +225,7 @@ test('IRFM: migración, FIFO, folios, acceso, catálogo, I+D, tiempos y liberaci
   await assert.rejects(service.actualizar(grupo[2].id,'prioridad',{prioridad:'AA',motivo:'No asignación manual'},l));
   await assert.rejects(service.crear({...bulk,prioridad:'AA',solicitud_token:'invalid-aa'},e));
   for(const n of [0,-1,1.5,6,'abc',null])await assert.rejects(service.crear({...bulk,numero_muestras_urgentes:n,solicitud_token:'invalid-cobro'},e));
-  await assert.rejects(service.crear({...bulk,grupos_aceite:[{tipo_aceite:'HIDRAULICO',cantidad:2}],solicitud_token:'invalid-grupos'},e));
+  await assert.rejects(service.crear({...bulk,grupos_aceite:[{producto_id:prodH.id_Produc_Mater,cantidad:2}],solicitud_token:'invalid-grupos'},e));
   await assert.rejects(pg.query("UPDATE irfm_muestras SET prioridad='AA' WHERE id=$1",[grupo[2].id]));
   assert.equal(grupo.length,5);assert.equal(grupo[0].lote.slice(-5),'KIM01');
   assert.deepEqual(grupo.map(x=>x.id_laboratorio),Array.from({length:5},(_,k)=>grupo[0].lote+'-0'+(k+1)));
@@ -259,10 +272,10 @@ test('IRFM: migración, FIFO, folios, acceso, catálogo, I+D, tiempos y liberaci
   const hist=(await p.irfm_muestras.findUnique({where:{no_muestra:'001-HIS-IRF-B'}}));
   assert.equal(hist.prioridad_base_lote,null);
   assert.equal((await service.actualizar(hist.id,'cobro',{cobrable:true,importe:'20',moneda:'MXN'},l)).data.prioridad,'B');
-  const ustMixto=await service.crear({...body(kim2,'B','ust-mixto'),marca:'UST',numero_muestras:3,cobrable:true,numero_muestras_cobrables:1,importe:'40',moneda:'MXN',grupos_aceite:[{tipo_aceite:'A',cantidad:1},{tipo_aceite:'B',cantidad:2}]},e);
+  const ustMixto=await service.crear({...body(kim2,'B','ust-mixto'),marca:'UST',numero_muestras:3,cobrable:true,numero_muestras_cobrables:1,importe:'40',moneda:'MXN',grupos_aceite:[{producto_id:prodH.id_Produc_Mater,cantidad:1},{tipo_aceite:' engranajes ',cantidad:2}]},e);
   assert.deepEqual(ustMixto.muestras.map(x=>x.prioridad),['AA','B','B']);
   assert.deepEqual(ustMixto.muestras.map(x=>x.cobrable),[true,false,false]);
-  assert.deepEqual(ustMixto.muestras.map(x=>x.tipo_aceite),['A','B','B']);
+  assert.deepEqual(ustMixto.muestras.map(x=>x.tipo_aceite),['HIDRAULICO','ENGRANAJES','ENGRANAJES']);
   const muestraUST=ustMixto.muestras[0];
   await service.actualizar(muestraUST.id,'recibir',{},l);
   await service.ejecutar(muestraUST.id,muestraUST.ejecuciones[0].id,'iniciar',{},l);
