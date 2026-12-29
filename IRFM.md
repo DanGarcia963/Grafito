@@ -8,11 +8,11 @@
 
 ## Flujo
 
-- Ventas: pestaña Muestras UST / IRFM, selección de empresa, cliente activo (propio o aún sin vendedor asignado en CRM), tipo de aceite/residuo, número de muestras (1–100), análisis, observaciones, prioridad y cobro por muestra. El lote se genera en el servidor. Solo consulta solicitudes asociadas a su persona.
+- Ventas: pestaña Muestras UST / IRFM, selección de empresa, cliente activo (propio o aún sin vendedor asignado en CRM), tipo de aceite/residuo, número de muestras (1–100), análisis, observaciones, prioridad y cobro por muestra. El lote se genera en el servidor. Solo consulta solicitudes asociadas a su persona. La lista devuelve `posicion_cola_laboratorio` calculada sobre toda la cola integrada (incluye pendientes de recepción), antes de filtrar o paginar, sin devolver datos ajenos. Se recalcula por cambios en Calidad/IRFM y al actualizar; liberadas y canceladas quedan fuera de cola.
 - I+D: desde el detalle de una muestra solicita uno o varios análisis complementarios; el backend copia cliente, producto y vendedor de origen, y conserva el FK a la muestra original. No modifica el estado técnico ni la oportunidad de I+D.
 - Laboratorio: puede registrar solicitudes directas, recibir y confirmar el ID de laboratorio automático (manual únicamente para I+D e históricos sin ID), ejecutar cada análisis, liberar cuando todos terminan, cancelar con motivo, actualizar prioridad/cobro, gestionar catálogo y consultar/exportar reportes. No se requiere capturar resultados analíticos.
 - Estados: SOLICITADA → RECIBIDA → EN_ANALISIS → LISTA_LIBERACION → LIBERADA; CANCELADA es terminal. Los análisis pueden ejecutarse en paralelo.
-- La cola ordena A, B, C y después fecha de registro ascendente + ID ascendente; no utiliza la última edición como criterio. El historial es separado.
+- La cola ordena AA, A, B, C y después fecha de registro ascendente + ID ascendente; no utiliza la última edición como criterio. El historial es separado.
 - Folio: consecutivo de al menos tres dígitos, sigla del cliente, sigla del vendedor (IDI para I+D, IRF para alta directa IRFM), prioridad. El contador se bloquea atómicamente por sigla para evitar folios duplicados; si dos clientes tienen las mismas tres letras, comparten el espacio de numeración. El ID interno es inmutable; un cambio de prioridad modifica solo el sufijo y registra folio anterior/nuevo y motivo.
 - Dos solicitudes de I+D para una misma muestra original son dos órdenes de análisis trazables; no duplican la muestra de I+D. Cada orden nueva queda sin lote y recibe su ID manual al confirmar recepción.
 - El catálogo inicial es editable; estándares no definidos hasta que IRFM confirme sus tiempos. Las ejecuciones conservan nombre, método, versión y estándar solicitado.

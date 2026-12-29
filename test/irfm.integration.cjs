@@ -10,6 +10,7 @@ const { IrfmService } = require('../dist/irfm/irfm.service');
 const { TrazabilidadService } = require('../dist/trazabilidad/trazabilidad.service');
 const { AuthService } = require('../dist/auth/auth.service');
 const { LaboratorioService } = require('../dist/laboratorio/laboratorio.service');
+const { EventsGateway } = require('../dist/events.gateway');
 const { randomBytes, scryptSync } = require('node:crypto');
 const { fechaLote,folioLote,siglasCandidatas }=require('../dist/irfm/irfm.logic');
 test('Nomenclatura anual y fecha civil de México',()=>{
@@ -20,6 +21,18 @@ test('Nomenclatura anual y fecha civil de México',()=>{
  assert.equal(folioLote('UST','050127','BM',100,101),'UST101/BM100');
  assert.equal(siglasCandidatas('BMX','UST')[0],'BM');
  assert.equal(siglasCandidatas('BMX','IRFM')[0],'BMX');
+});
+test('Calidad notifica a ventas el cambio de cola sin datos de otras muestras',()=>{
+ const enviados=[], gateway=new EventsGateway({});
+ gateway.server={to:destino=>({emit:(evento,data)=>enviados.push({destino,evento,data})})};
+ for(const evento of ['MUESTRA_CREADA','MUESTRA_ACTUALIZADA']){
+  gateway.notificar(evento,{id_Muestra:123,privado:'NO COMPARTIR'});
+ }
+ assert.deepEqual(enviados.filter(e=>e.destino==='ventas'),[
+  {destino:'ventas',evento:'LABORATORIO_COLA_ACTUALIZADA',data:{}},
+  {destino:'ventas',evento:'LABORATORIO_COLA_ACTUALIZADA',data:{}}
+ ]);
+ assert.equal(enviados.filter(x=>Array.isArray(x.destino)&&x.destino.includes('calidad')).length,4);
 });
 test('IRFM: migración, FIFO, folios, acceso, catálogo, I+D, tiempos y liberación', async () => {
  const sql=process.env.IRFM_TEST_BASE?readFileSync(process.env.IRFM_TEST_BASE,'utf8'):execFileSync(process.execPath,['node_modules/prisma/build/index.js','migrate','diff','--from-empty','--to-schema-datamodel','prisma/schema.prisma','--script'],{encoding:'utf8',env:{...process.env,DIRECT_URL:'postgresql://test:test@localhost/test',DATABASE_URL:'postgresql://test:test@localhost/test'},maxBuffer:5*1024*1024});
@@ -93,10 +106,34 @@ test('IRFM: migración, FIFO, folios, acceso, catálogo, I+D, tiempos y liberaci
   const cola=await integrado.cola({},dual);
   assert.equal(cola.data[0].folio,'UST-ORIGINAL');assert.equal(cola.data[0].cantidad_muestra,null);const fila=cola.data.find(x=>x.origen==='UST_SOLICITUD'&&x.id===a.id);assert.equal(fila.id_laboratorio,a.id_laboratorio);assert.equal(fila.total_muestras_lote,1);assert.equal(cola.data.filter(x=>x.origen==='UST').length,1);
   assert(!cola.data.some(x=>x.origen==='UST'&&x.id===origen.id_Muestra));
+  const clave=m=>(m.marca==='UST'?'UST_SOLICITUD':'IRFM')+':'+m.id;
+  // Comparación directa con la cola integrada, incluidos otros vendedores, IDs
+  // coincidentes entre tablas y los trabajos pendientes de recepción.
+  const posicionesGlobales=async()=>{
+   const primero=await integrado.cola({},dual);
+   const all=[...primero.data];
+   for(let pagina=2;all.length<primero.total;pagina++)all.push(...(await integrado.cola({pagina},dual)).data);
+   return new Map(all.map((x,k)=>[x.origen+':'+x.id,k+1]));
+  };
+  const verificarPosiciones=async(usuario,q={})=>{
+   const [ranking,res]=await Promise.all([posicionesGlobales(),service.listar(usuario,q)]);
+   assert(res.data.every(x=>x.vendedor_id===usuario.personaId));
+   for(const x of res.data)assert.equal(x.posicion_cola_laboratorio,ranking.get(clave(x))??null);
+   return res.data;
+  };
+  const iniciales=await verificarPosiciones(e);
+  assert(iniciales.every(x=>x.estado==='SOLICITADA'&&x.recibido_en===null&&x.posicion_cola_laboratorio>1));
+  assert(!iniciales.some(x=>x.id===c.id||x.id===d.id));
+  const rankA=iniciales.find(x=>x.id===a.id).posicion_cola_laboratorio;
+  assert.equal((await verificarPosiciones(e,{marca:'UST',prioridad:'C',q:a.id_laboratorio}))[0].posicion_cola_laboratorio,rankA);
+  assert.deepEqual((await service.listar(e,{q:c.id_laboratorio})).data,[]);
+  assert.equal((await verificarPosiciones(m)).find(x=>x.id===c.id).posicion_cola_laboratorio,2);
+  const rankInterna=iniciales.find(x=>x.id===interna.id).posicion_cola_laboratorio;
   await integrado.prioridad('UST',calidad.id_Muestra,{prioridad:'C',motivo:'Ajuste de carga'},dual);
   assert.equal((await p.muestras.findUnique({where:{id_Muestra:calidad.id_Muestra}})).prioridad_laboratorio,'C');
   assert.equal((await p.muestras.findUnique({where:{id_Muestra:calidad.id_Muestra}})).estado_Muestra,'PENDIENTE');
   assert.equal((await integrado.cola({origen:'UST',prioridad:'C'},dual)).total,1);
+  assert.equal((await verificarPosiciones(e)).find(x=>x.id===interna.id).posicion_cola_laboratorio,rankInterna-1);
   assert.equal((await integrado.cola({origen:'UST_SOLICITUD'},dual)).total,2);
   assert.equal((await integrado.tiemposMuestra('UST_SOLICITUD',a.id,dual)).eventos[0].accion,'REGISTRADA');
   assert.equal((await integrado.tiemposMuestra('UST',calidad.id_Muestra,dual)).eventos[0].accion,'PRIORIDAD_CAMBIADA');
@@ -115,7 +152,10 @@ test('IRFM: migración, FIFO, folios, acceso, catálogo, I+D, tiempos y liberaci
   await service.ejecutar(c.id,c.ejecuciones[0].id,'iniciar',{},l);
   await service.ejecutar(c.id,c.ejecuciones[0].id,'terminar',{},l);
   assert.equal((await service.detalle(c.id,l)).data.estado,'LISTA_LIBERACION');
+  const antesLiberar=(await verificarPosiciones(e)).find(x=>x.id===a.id).posicion_cola_laboratorio;
   await service.actualizar(c.id,'liberar',{observaciones:'Listo'},l);
+  assert.equal((await verificarPosiciones(e)).find(x=>x.id===a.id).posicion_cola_laboratorio,antesLiberar-1);
+  assert.equal((await verificarPosiciones(m,{historial:'true'})).find(x=>x.id===c.id).posicion_cola_laboratorio,null);
   const fin=(await service.detalle(c.id,l)).data;
   assert.equal(fin.estado,'LIBERADA');await assert.rejects(service.actualizar(c.id,'cantidad',{cantidad_muestra:'2',unidad_muestra:'L',motivo:'Cerrada'},l));assert.equal((await service.reportesPdf(c.id,m)).data.length,2);assert.deepEqual((await service.descargarReportePdf(c.id,pdf1.id,m)).buffer,doc.buffer);await assert.rejects(service.descargarReportePdf(c.id,pdf1.id,e));assert(fin.liberado_en);assert(fin.tramos.every(t=>t.fin));
   assert.deepEqual(fin.tramos.map(t=>t.etapa),['SOLICITADA','RECIBIDA','EN_ANALISIS','LISTA_LIBERACION']);
@@ -130,6 +170,7 @@ test('IRFM: migración, FIFO, folios, acceso, catálogo, I+D, tiempos y liberaci
   assert.equal((await service.detalle(a.id,e)).data.id_laboratorio,a.id_laboratorio);
   await service.actualizar(b.id,'cancelar',{motivo:'Cancelada por laboratorio'},l);
   assert.equal((await service.detalle(b.id,e)).data.estado,'CANCELADA');
+  assert.equal((await verificarPosiciones(e,{historial:'true'})).find(x=>x.id===b.id).posicion_cola_laboratorio,null);
   // Mismo cliente, contadores separados por marca. Una solicitud genera un solo lote
   // con cinco folios comerciales, cinco ejecuciones independientes e ID inmutables.
   const bulk={...body(kim,'B','bulk'),marca:'IRFM',numero_muestras:5,cobrable:true,numero_muestras_cobrables:2,importe:'150.00',moneda:'MXN'};
@@ -144,6 +185,8 @@ test('IRFM: migración, FIFO, folios, acceso, catálogo, I+D, tiempos y liberaci
   assert.deepEqual((await service.listar(l,{})).data.slice(0,2).map(x=>x.id),idsAA);
   assert.deepEqual((await integrado.cola({},dual)).data.slice(0,2).map(x=>x.id),idsAA);
   assert.equal((await integrado.cola({prioridad:'AA'},dual)).total,2);
+  assert.deepEqual((await verificarPosiciones(e,{prioridad:'AA'})).map(x=>x.posicion_cola_laboratorio),[1,2]);
+  assert.equal((await verificarPosiciones(e,{q:grupo[1].id_laboratorio}))[0].posicion_cola_laboratorio,2);
   await assert.rejects(integrado.prioridad('UST',calidad.id_Muestra,{prioridad:'AA',motivo:'No permitido'},dual));
   await assert.rejects(service.actualizar(grupo[0].id,'prioridad',{prioridad:'A',motivo:'No permitido mientras cobrable'},l));
   await assert.rejects(service.actualizar(grupo[2].id,'prioridad',{prioridad:'AA',motivo:'No asignación manual'},l));
@@ -164,6 +207,7 @@ test('IRFM: migración, FIFO, folios, acceso, catálogo, I+D, tiempos y liberaci
   assert.deepEqual((await leerGrupo()).map(x=>x.prioridad),['AA','AA','A','B','B']);
   await service.actualizar(grupo[0].id,'cobro',{cobrable:false},l);
   assert.deepEqual((await leerGrupo()).map(x=>x.prioridad),['B','AA','A','B','B']);
+  assert.equal((await verificarPosiciones(e)).find(x=>x.id===grupo[1].id).posicion_cola_laboratorio,1);
   await service.actualizar(grupo[2].id,'cobro',{cobrable:true,importe:'150.00',moneda:'MXN'},l);
   await service.actualizar(grupo[2].id,'cobro',{cobrable:false},l);
   assert.deepEqual((await leerGrupo()).map(x=>x.prioridad),['B','AA','B','B','B']);
@@ -200,6 +244,14 @@ test('IRFM: migración, FIFO, folios, acceso, catálogo, I+D, tiempos y liberaci
   const [sec]=await pg.query("select relrowsecurity, has_table_privilege('anon','public.irfm_muestras','SELECT') as anon_lee from pg_class where relname='irfm_muestras'").then(x=>x.rows);
   assert(sec.relrowsecurity);assert.equal(sec.anon_lee,false);
   assert((await pg.query("select relrowsecurity from pg_class where relname in ('irfm_lotes','irfm_siglas_cliente')")).rows.every(x=>x.relrowsecurity));
+  // Más de una página real de solicitudes: la posición no se reinicia en 1
+  // ni al buscar exclusivamente una muestra que se encuentra en página 2.
+  const lotePaginado=await service.crear({...body(kim2,'C','cola-paginada'),marca:'IRFM',numero_muestras:52,cobrable:false},e);
+  const pagina2=await verificarPosiciones(e,{pagina:'2'});
+  assert(pagina2.length>0&&pagina2.every(x=>x.posicion_cola_laboratorio>50));
+  const ultima=lotePaginado.muestras.at(-1);
+  const posicionUltima=pagina2.find(x=>x.id===ultima.id).posicion_cola_laboratorio;
+  assert.equal((await verificarPosiciones(e,{q:ultima.id_laboratorio}))[0].posicion_cola_laboratorio,posicionUltima);
   const salt=randomBytes(16).toString('hex'), password='test-secret-not-real';const old=process.env.UST_USUARIOS_JSON;
   try{process.env.UST_USUARIOS_JSON=JSON.stringify([{usuario:'lab',personaId:lab.id_Persona,areas:['irfm','calidad'],salt,hash:scryptSync(password,salt,64).toString('hex')}]);const auth=new AuthService();const sesion=auth.login({usuario:'lab',password,area:'irfm'},'test');assert.deepEqual(sesion.areas,['calidad','irfm']);await assert.rejects(auth.cambiarArea(sesion.token,'ventas',async()=>true));const nueva=await auth.cambiarArea(sesion.token,'calidad',async()=>false);assert.equal(nueva.area,'calidad');assert.equal(nueva.expira,sesion.expira);assert.throws(()=>auth.verificar(sesion.token));assert.equal(auth.verificar(nueva.token).area,'calidad');}
   finally{if(old===undefined)delete process.env.UST_USUARIOS_JSON;else process.env.UST_USUARIOS_JSON=old;}

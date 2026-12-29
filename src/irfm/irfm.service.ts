@@ -5,6 +5,7 @@ import { PrismaService } from '../prisma.service';
 import { Usuario } from '../auth/auth.service';
 import { TrazabilidadService } from '../trazabilidad/trazabilidad.service';
 import { EventsGateway } from '../events.gateway';
+import { ordenColaLaboratorio } from '../laboratorio/laboratorio.logic';
 import { cobro, estadosFinales, folio, idValido, prefijo, prioridadValida, prioridadConsultaValida, numeroCobrables, texto, marcaValida, numeroMuestras, fechaLote, folioLote, dosDigitos, siglasCandidatas, type MarcaLaboratorio } from './irfm.logic';
 
 const incluir = { lote_registro:{select:{id:true,anio:true,sigla:true,total_muestras:true}}, ejecuciones: { orderBy:{orden:'asc' as const} }, muestra_origen:{select:{id_Muestra:true,no_Muestra:true}} } satisfies Prisma.irfm_muestrasInclude;
@@ -142,12 +143,30 @@ export class IrfmService {
   if(q.prioridad)base.prioridad=prioridadConsultaValida(q.prioridad);
   if(q.marca){if(!['UST','IRFM'].includes(q.marca))throw new BadRequestException('Marca inválida.');base.marca=q.marca;}
   const where:Prisma.irfm_muestrasWhereInput={...base, estado:q.historial==='true'?{in:estadosFinales}:{notIn:estadosFinales}};
-  const [data,total,conteos]=await this.prisma.$transaction([
-   this.prisma.irfm_muestras.findMany({where,include:incluir,orderBy:q.historial==='true'?[{registrado_en:'desc'},{id:'desc'}]:[{prioridad_orden:'asc'},{registrado_en:'asc'},{id:'asc'}],skip:(pagina-1)*50,take:50}),
-   this.prisma.irfm_muestras.count({where}),
-   this.prisma.irfm_muestras.groupBy({by:['estado','prioridad'],where:base,_count:{_all:true}})
-  ]);
-  return {success:true,data,total,pagina,conteos};
+  return this.prisma.$transaction(async tx=>{
+   const [data,total,conteos]=await Promise.all([
+    tx.irfm_muestras.findMany({where,include:incluir,orderBy:q.historial==='true'?[{registrado_en:'desc'},{id:'desc'}]:[{prioridad_orden:'asc'},{registrado_en:'asc'},...(u.area==='ventas'?[{marca:'asc' as const}]:[]),{id:'asc'}],skip:(pagina-1)*50,take:50}),
+    tx.irfm_muestras.count({where}),
+    tx.irfm_muestras.groupBy({by:['estado','prioridad'],where:base,_count:{_all:true}})
+   ]);
+   if(u.area!=='ventas')return {success:true,data,total,pagina,conteos};
+   // Numerar primero todos los trabajos activos, incluidos los de Calidad y los
+   // aún no recibidos. Sólo después limitar a los IDs de la página del vendedor.
+   // El origen distingue los IDs independientes de los de Calidad de producción.
+   const posiciones=data.length&&q.historial!=='true'
+    ?await tx.$queryRaw<{id:number;posicion:number}[]>`
+      WITH cola AS (
+       SELECT origen,id,(row_number() OVER (ORDER BY ${ordenColaLaboratorio}))::integer AS posicion
+       FROM public.laboratorio_cola
+      )
+      SELECT c.id,c.posicion FROM cola c
+      JOIN public.irfm_muestras m ON m.id=c.id AND m.vendedor_id=${u.personaId}
+       AND c.origen=CASE WHEN m.marca='UST' THEN 'UST_SOLICITUD' ELSE 'IRFM' END
+      WHERE c.id IN (${Prisma.join(data.map(m=>m.id))})`
+    :[];
+   const mapa=new Map(posiciones.map(p=>[p.id,p.posicion]));
+   return {success:true,data:data.map(m=>({...m,posicion_cola_laboratorio:mapa.get(m.id)??null})),total,pagina,conteos};
+  },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
  }
  async detalle(id:number,u:Usuario){
   const m=await this.muestra(this.prisma,id,u);
