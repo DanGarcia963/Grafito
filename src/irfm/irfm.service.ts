@@ -6,7 +6,7 @@ import { Usuario } from '../auth/auth.service';
 import { TrazabilidadService } from '../trazabilidad/trazabilidad.service';
 import { EventsGateway } from '../events.gateway';
 import { ordenColaLaboratorio } from '../laboratorio/laboratorio.logic';
-import { cobro, estadosFinales, folio, idValido, prefijo, prioridadValida, prioridadConsultaValida, numeroCobrables, precioIrfm, reglaUrgenciaIrfm, usaUrgenciaIrfm, aceitesLote, texto, marcaValida, numeroMuestras, fechaLote, folioLote, dosDigitos, siglasCandidatas, type MarcaLaboratorio } from './irfm.logic';
+import { cobro, estadosFinales, folio, idValido, prefijo, prioridadValida, prioridadConsultaValida, numeroCobrables, precioIrfm, reglaUrgenciaIrfm, usaUrgenciaIrfm, aceitesLote, resolverAceites, texto, marcaValida, numeroMuestras, fechaLote, folioLote, dosDigitos, siglasCandidatas, type MarcaLaboratorio } from './irfm.logic';
 
 const incluir = { lote_registro:{select:{id:true,anio:true,sigla:true,total_muestras:true}}, ejecuciones: { orderBy:{orden:'asc' as const} }, muestra_origen:{select:{id_Muestra:true,no_Muestra:true}} } satisfies Prisma.irfm_muestrasInclude;
 type Row = Prisma.irfm_muestrasGetPayload<{include:typeof incluir}>;
@@ -44,7 +44,8 @@ export class IrfmService {
  async catalogos(u:Usuario){
   const analisis=await this.prisma.irfm_catalogo_analisis.findMany({where:u.area==='irfm'?{}:{activo:true},orderBy:{nombre:'asc'}});
   const clientes=await this.prisma.personas.findMany({where:this.clientesScope(u),select:{id_Persona:true,nombre:true},orderBy:{nombre:'asc'}});
-  return {success:true,analisis,clientes};
+  const productos=await this.prisma.productos_materiales.findMany({select:{id_Produc_Mater:true,nombre_Producto:true},orderBy:[{nombre_Producto:'asc'},{id_Produc_Mater:'asc'}]});
+  return {success:true,analisis,clientes,productos};
  }
  async guardarCatalogo(body:any,u:Usuario){
   const nombre=texto(body.nombre,180,true)!,metodo=texto(body.metodo,100);
@@ -90,13 +91,14 @@ export class IrfmService {
   const preciosIrfm=irfmUrgencia?precioIrfm(body,total):null;
   const precio=irfmUrgencia?null:cobro(body);
   const nCobrables=irfmUrgencia?0:numeroCobrables(body,total);
-  const aceites=origen==='ID'?null:aceitesLote(body,total);
+  const referencias=origen==='ID'?null:aceitesLote(body,total);
   if(body.lote_registro_id!=null||body.agregar_a_lote!=null)throw new BadRequestException('Los lotes registrados están cerrados a nuevas muestras.');
   const rows=await this.prisma.$transaction(async tx=>{
    // El token identifica la solicitud completa; repetirla devuelve todas sus muestras.
    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${'irfm:'+u.personaId+':'+token}))::text`;
    const existente=await tx.irfm_muestras.findFirst({where:{solicitante_id:u.personaId,solicitud_token:token,...this.scope(u)},include:incluir});
    if(existente)return existente.lote_registro_id?tx.irfm_muestras.findMany({where:{lote_registro_id:existente.lote_registro_id,...this.scope(u)},include:incluir,orderBy:{numero_muestra_lote:'asc'}}):[existente];
+   const aceites=referencias?resolverAceites(referencias,await tx.productos_materiales.findMany({select:{id_Produc_Mater:true,nombre_Producto:true}})):null;
    const solicitante=await tx.personas.findFirst({where:{id_Persona:u.personaId,estatus:'ACTIVO'},select:{nombre:true}});
    if(!solicitante)throw new BadRequestException('Solicitante no activo.');
    let clienteId:number, vendedorId:number|null=null, vendedorNombre:string|null=null, tipoAceite:string, origenId:number|null=null;
@@ -107,7 +109,7 @@ export class IrfmService {
     clienteId=m.cliente_id; vendedorId=m.vendedor_id; vendedorNombre=m.personas_muestras_vendedor_idTopersonas?.nombre??null;
     tipoAceite=m.productos_materiales.nombre_Producto;
    }else{
-    clienteId=idValido(body.cliente_id);tipoAceite=aceites![0];
+    clienteId=idValido(body.cliente_id);tipoAceite=aceites![0].nombre_Producto;
     if(origen==='VENTAS'){vendedorId=u.personaId;vendedorNombre=solicitante.nombre;}
    }
    const cliente=await tx.personas.findFirst({where:{id_Persona:clienteId,...this.clientesScope(u)},select:{nombre:true}});
@@ -132,13 +134,13 @@ export class IrfmService {
     const m=await tx.irfm_muestras.create({data:{
      no_muestra:folio(consecutivo,codigo_cliente,codigo_solicitante,prioridad),consecutivo,codigo_cliente,codigo_solicitante,
      cliente_id:clienteId,cliente_nombre:cliente.nombre,vendedor_id:vendedorId,vendedor_nombre:vendedorNombre,solicitante_id:u.personaId,solicitante_usuario:u.usuario,
-     origen,muestra_id_origen:origenId,marca,tipo_aceite:aceites?aceites[n-1]:tipoAceite,lote:lote?.folio??null,
+     origen,muestra_id_origen:origenId,marca,tipo_aceite:aceites?aceites[n-1].nombre_Producto:tipoAceite,lote:lote?.folio??null,
      lote_registro_id:lote?.id??null,numero_muestra_lote:lote?n:null,id_laboratorio:lote?lote.folio+'-'+dosDigitos(n):null,registrado_en,
      unidad_operativa:texto(body.unidad_operativa,150),oilview:texto(body.oilview,100),prioridad,prioridad_base_lote:baseGuardada,...precioMuestra,observaciones:texto(body.observaciones,4000),
      solicitud_token:n===1?token:null, ejecuciones:{create:ids.map((id,i)=>{const p=analisis.find(x=>x.id===id)!;return {analisis_id:id,nombre:p.nombre,metodo:p.metodo,estandar_segundos:p.estandar_segundos,estandar_version:p.version,orden:i+1};})}
     },include:incluir});
     await this.tiempos.transicion(tx,this.ctx(m.id),'SOLICITADA');
-    await this.evento(tx,m.id,u,'REGISTRADA',{origen,marca,folio:m.no_muestra,prioridad,prioridad_base_lote:prioridadBase,cobrable:m.cobrable,...(irfmUrgencia?{regla_cobro:reglaUrgenciaIrfm}:{}),analisis:ids,muestra_id_origen:origenId,lote:m.lote,anio_lote:lote?.anio??null,id_laboratorio:m.id_laboratorio,numero_muestra_lote:m.numero_muestra_lote,total_muestras:total});
+    await this.evento(tx,m.id,u,'REGISTRADA',{origen,marca,folio:m.no_muestra,prioridad,prioridad_base_lote:prioridadBase,cobrable:m.cobrable,...(irfmUrgencia?{regla_cobro:reglaUrgenciaIrfm}:{}),analisis:ids,...(aceites?{producto_id:aceites[n-1].id_Produc_Mater}:{}),muestra_id_origen:origenId,lote:m.lote,anio_lote:lote?.anio??null,id_laboratorio:m.id_laboratorio,numero_muestra_lote:m.numero_muestra_lote,total_muestras:total});
     muestras.push(m);
    }
    return muestras;

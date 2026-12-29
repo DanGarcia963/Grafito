@@ -48,18 +48,40 @@ export function precioIrfm(body:any,total:number){
   return {n,ordinario:{cobrable:true,importe:importeCentavos(base),moneda:String(body.moneda)},
     urgente:{cobrable:true,importe:importeCentavos(base+adicional),moneda:String(body.moneda)}};
 }
-export function aceitesLote(body:any,total:number):string[]{
-  if(body.grupos_aceite===undefined)return Array(total).fill(texto(body.tipo_aceite,200,true)!);
+export type ReferenciaAceite = {producto_id:number; nombre?:never}|{producto_id?:never; nombre:string};
+export type ProductoAceite = {id_Produc_Mater:number;nombre_Producto:string};
+export const normalizarAceite=(nombre:string)=>nombre.normalize('NFD').replace(/\p{M}/gu,'').trim().replace(/\s+/g,' ').toUpperCase();
+function referenciaAceite(body:any):ReferenciaAceite{
+  // Compatibilidad con formularios abiertos antes de la publicación: el texto
+  // antiguo solo se acepta si coincide inequívocamente con el catálogo.
+  if(body?.producto_id!=null)return {producto_id:idValido(body.producto_id)};
+  return {nombre:texto(body?.tipo_aceite,150,true)!};
+}
+export function aceitesLote(body:any,total:number):ReferenciaAceite[]{
+  if(body.grupos_aceite===undefined)return Array(total).fill(referenciaAceite(body));
   if(!Array.isArray(body.grupos_aceite)||!body.grupos_aceite.length||body.grupos_aceite.length>100)
     throw new BadRequestException('Indica al menos un grupo de tipo de aceite.');
-  const tipos:string[]=[];
+  const tipos:ReferenciaAceite[]=[];
   for(const grupo of body.grupos_aceite){
-    const tipo=texto(grupo?.tipo_aceite,200,true)!, cantidad=numeroMuestras(grupo?.cantidad);
+    const tipo=referenciaAceite(grupo), cantidad=numeroMuestras(grupo?.cantidad);
     if(tipos.length+cantidad>total)throw new BadRequestException('La suma de las cantidades por tipo de aceite debe ser igual al total del lote.');
     for(let i=0;i<cantidad;i++)tipos.push(tipo);
   }
   if(tipos.length!==total)throw new BadRequestException('La suma de las cantidades por tipo de aceite debe ser igual al total del lote.');
   return tipos;
+}
+export function resolverAceites(referencias:ReferenciaAceite[],productos:ProductoAceite[]):ProductoAceite[]{
+  const porId=new Map(productos.map(p=>[p.id_Produc_Mater,p]));
+  return referencias.map(ref=>{
+    if(ref.producto_id!==undefined){
+      const producto=porId.get(ref.producto_id);
+      if(producto)return producto;
+    }else{
+      const encontrados=productos.filter(p=>normalizarAceite(p.nombre_Producto)===normalizarAceite(ref.nombre));
+      if(encontrados.length===1)return encontrados[0];
+    }
+    throw new BadRequestException('Selecciona un tipo de aceite o residuo válido del catálogo de productos y materiales. Actualiza el formulario si es necesario.');
+  });
 }
 export function folio(consecutivo:number, cliente:string, solicitante:string, prioridad:string) {
   return `${String(consecutivo).padStart(3,'0')}-${cliente}-${solicitante}-${prioridad}`;
