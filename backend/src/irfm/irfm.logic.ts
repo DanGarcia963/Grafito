@@ -20,6 +20,47 @@ export function numeroCobrables(body:any,total:number):number {
     throw new BadRequestException('La cantidad cobrable debe ser un entero válido, no mayor que el total de muestras, y coincidir con la opción de cobro.');
   return n;
 }
+// Se guarda el importe total en la columna existente, sin alterar el modelo de datos.
+export const reglaUrgenciaIrfm='IRFM_URGENCIA_V1';
+export function usaUrgenciaIrfm(detalle:string|null|undefined){
+  try{return JSON.parse(detalle??'{}')?.regla_cobro===reglaUrgenciaIrfm;}catch{return false;}
+}
+function centavos(v:unknown,nombre:string):bigint{
+  const s=String(v??'');
+  if(!/^\d{1,12}(\.\d{1,2})?$/.test(s))throw new BadRequestException('Indica '+nombre+' válido.');
+  const [entero,decimal='']=s.split('.');
+  const n=BigInt(entero)*100n+BigInt(decimal.padEnd(2,'0'));
+  if(n<=0n)throw new BadRequestException('Indica '+nombre+' positivo.');
+  return n;
+}
+function importeCentavos(n:bigint){
+  if(n>99999999999999n)throw new BadRequestException('El importe total supera el máximo admitido.');
+  return String(n/100n)+'.'+String(n%100n).padStart(2,'0');
+}
+export function precioIrfm(body:any,total:number){
+  const v=body.numero_muestras_urgentes;
+  const n=typeof v==='number'?v:typeof v==='string'&&/^\d+$/.test(v)?Number(v):NaN;
+  if(!Number.isSafeInteger(n)||n<0||n>total)throw new BadRequestException('Indica cuántas muestras requieren urgencia (0 al total). Actualiza la página si no aparece ese campo.');
+  if(!['MXN','USD','EUR'].includes(body.moneda))throw new BadRequestException('Indica una moneda válida.');
+  const base=centavos(body.importe_ordinario,'un importe ordinario');
+  const adicional=n?centavos(body.importe_urgencia,'un importe adicional de urgencia'):0n;
+  if(!n&&body.importe_urgencia!=null&&body.importe_urgencia!=='')throw new BadRequestException('No indiques recargo si ninguna muestra es urgente.');
+  return {n,ordinario:{cobrable:true,importe:importeCentavos(base),moneda:String(body.moneda)},
+    urgente:{cobrable:true,importe:importeCentavos(base+adicional),moneda:String(body.moneda)}};
+}
+export function aceitesLote(body:any,total:number):string[]{
+  if(body.grupos_aceite===undefined)return Array(total).fill(texto(body.tipo_aceite,200,true)!);
+  if(!Array.isArray(body.grupos_aceite)||!body.grupos_aceite.length||body.grupos_aceite.length>100)
+    throw new BadRequestException('Indica al menos un grupo de tipo de aceite.');
+  const tipos:string[]=[];
+  for(const grupo of body.grupos_aceite){
+    const tipo=texto(grupo?.tipo_aceite,200,true)!, cantidad=numeroMuestras(grupo?.cantidad);
+    if(tipos.length+cantidad>total)throw new BadRequestException('La suma de las cantidades por tipo de aceite debe ser igual al total del lote.');
+    for(let i=0;i<cantidad;i++)tipos.push(tipo);
+  }
+  if(tipos.length!==total)throw new BadRequestException('La suma de las cantidades por tipo de aceite debe ser igual al total del lote.');
+  return tipos;
+}
 export function folio(consecutivo:number, cliente:string, solicitante:string, prioridad:string) {
   return `${String(consecutivo).padStart(3,'0')}-${cliente}-${solicitante}-${prioridad}`;
 }
