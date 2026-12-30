@@ -2111,7 +2111,7 @@ model irfm_muestras {
   consecutivo Int
   codigo_cliente String @db.VarChar(3)
   codigo_solicitante String @db.VarChar(3)
-  cliente_id Int
+  cliente_id Int?
   cliente_nombre String @db.VarChar(150)
   vendedor_id Int?
   vendedor_nombre String? @db.VarChar(150)
@@ -2146,7 +2146,7 @@ model irfm_muestras {
   cancelado_en DateTime? @db.Timestamptz(6)
   motivo_cancelacion String? @db.Text
   solicitud_token String? @db.VarChar(64)
-  cliente personas @relation("irfm_cliente",fields:[cliente_id],references:[id_Persona],onDelete:Restrict,onUpdate:NoAction)
+  cliente personas? @relation("irfm_cliente",fields:[cliente_id],references:[id_Persona],onDelete:Restrict,onUpdate:NoAction)
   vendedor personas? @relation("irfm_vendedor",fields:[vendedor_id],references:[id_Persona],onDelete:Restrict,onUpdate:NoAction)
   solicitante personas @relation("irfm_solicitante",fields:[solicitante_id],references:[id_Persona],onDelete:Restrict,onUpdate:NoAction)
   muestra_origen muestras? @relation(fields:[muestra_id_origen],references:[id_Muestra],onDelete:Restrict,onUpdate:NoAction)
@@ -2294,6 +2294,8 @@ model id_reportes_solicitud {
 }
 
 model id_envios {
+  documentos_irfm Int[] @default([])
+  partes_enviadas Int @default(0)
   id Int @id @default(autoincrement())
   solicitud_id Int
   solicitud id_solicitudes @relation(fields:[solicitud_id],references:[id],onDelete:Restrict,onUpdate:NoAction)

@@ -27,10 +27,10 @@ export async function faltaIrfm(tx: Tx, ids: number[]) {
   const pendientes = await tx.$queryRaw<{ id: number }[]>`
   SELECT i.id FROM irfm_muestras i JOIN muestras m ON i.muestra_id_origen=m."id_Muestra"
   WHERE m.solicitud_id IN (${Prisma.join(ids)}) AND
-   ((i.estado<>'CANCELADA' AND (i.estado<>'LIBERADA' OR NOT EXISTS
+   ((i.estado<>'CANCELADA' AND (i.estado NOT IN ('LISTA_LIBERACION','LIBERADA') OR NOT EXISTS
      (SELECT 1 FROM irfm_reportes_pdf d WHERE d.muestra_id=i.id)))
    OR (i.estado='CANCELADA' AND NOT EXISTS (SELECT 1 FROM irfm_muestras r
-     WHERE r.muestra_id_origen=i.muestra_id_origen AND r.id>i.id AND r.estado<>'CANCELADA')))
+     WHERE r.muestra_id_origen=i.muestra_id_origen AND r.id>i.id AND r.marca=i.marca AND r.estado<>'CANCELADA')))
   LIMIT 1`;
   return pendientes.length > 0;
 }

@@ -81,6 +81,12 @@ test('Solicitudes I+D, equipos, ciclos, CRM y liberación conjunta con IRFM', as
       'utf8',
     ),
   );
+  await pg.exec(
+    readFileSync(
+      'supabase/migrations/20261230191700_id_complemento_interno.sql',
+      'utf8',
+    ),
+  );
   // PGlite adapter returns PostgreSQL timestamptz text, normalize to RFC3339
   // at test-driver boundary; production Prisma uses the native connector.
   const factory = new PrismaPGlite(pg),
@@ -125,8 +131,8 @@ test('Solicitudes I+D, equipos, ciclos, CRM y liberación conjunta con IRFM', as
   const eventos = { notificar() {} },
     traza = new TrazabilidadService(p);
   const id = new InvestigacionService(p, eventos, traza),
-    lab = new LaboratorioIdService(p, traza, eventos),
     irfm = new IrfmService(p, traza, eventos),
+    lab = new LaboratorioIdService(p, traza, eventos, irfm),
     crm = new CrmService(p, eventos, {});
   try {
     const user = async (nombre, area, tipo_persona) => ({
@@ -168,6 +174,7 @@ test('Solicitudes I+D, equipos, ciclos, CRM y liberación conjunta con IRFM', as
       grupos: [{ producto_id, numero: 2, cobrables: 1 }],
       prioridad: 'ALTA',
       objetivo: 'Evaluar',
+      origen: 'Referencia',
       fecha_recoleccion: new Date().toISOString(),
     };
     const buffer = Buffer.from('%PDF-1.4\n%%EOF'),
@@ -224,6 +231,8 @@ test('Solicitudes I+D, equipos, ciclos, CRM y liberación conjunta con IRFM', as
     await ejecutar(a, e1, 'reanudar');
     await ejecutar(a, e1, 'pausar', { motivo: 'Ajuste' });
     await ejecutar(a, e2, 'ocupar', { equipo_id: equipo.id });
+    await assert.rejects(ejecutar(a, e1, 'reanudar'), /ocupado/);
+    await ejecutar(a, e2, 'desocupar');
     await ejecutar(a, e1, 'reanudar');
     await ejecutar(a, e1, 'terminar');
     await ejecutar(a, e2, 'terminar', { valor: 10, unidad: 'cSt' });
@@ -261,6 +270,10 @@ test('Solicitudes I+D, equipos, ciclos, CRM y liberación conjunta con IRFM', as
     };
     const ir = await complemento(a);
     const doc = (await irfm.subirReportePdf(ir, archivo, l)).data;
+    assert.equal(doc.espera_conjunta, true);
+    assert.equal((await irfm.detalle(ir, l)).data.estado, 'LISTA_LIBERACION');
+    await assert.rejects(irfm.actualizar(ir, 'liberar', {}, l));
+    assert.deepEqual((await id.detalle(a, v)).data.eventos, []);
     await assert.rejects(irfm.descargarReportePdf(ir, doc.id, v));
     await lab.reporte(sid, { resumen: 'Concluido' }, archivo, i);
     assert.ok((await irfm.descargarReportePdf(ir, doc.id, v)).buffer);
@@ -350,6 +363,12 @@ test('Solicitudes I+D, equipos, ciclos, CRM y liberación conjunta con IRFM', as
     assert.equal(indicadores.kpi.concluidas, 3);
     assert.equal(indicadores.kpi.cobrables, 1);
     assert.equal(indicadores.frecuencia[0].total, 5);
+    assert.ok(indicadores.solicitudes.every((x) => x.envio_ventas_en));
+    const terminadas = (await lab.detalle(b, i)).data.id_ejecuciones;
+    const tiempos = terminadas[0].tramos;
+    assert.equal(tiempos.length, 2);
+    assert.equal(+tiempos[0].inicio, +tiempos[1].inicio);
+    assert.equal(+tiempos[0].fin, +tiempos[1].fin);
     await op(mid, 'nuevo-ciclo', { pasos });
     assert.equal((await actual()).estado_tecnico, 'EN_ANALISIS');
     assert.equal((await lab.detalle(mid, i)).data.id_ejecuciones.length, 2);
@@ -383,18 +402,89 @@ test('Solicitudes I+D, equipos, ciclos, CRM y liberación conjunta con IRFM', as
     await envios.procesar();
     assert.equal(enviados.length, 3);
     assert.equal(enviados[2].adjuntos.length, 1);
+    assert.equal((await id.detalle(a, i)).data.prioridad_id, 'AA');
+    assert.equal((await id.detalle(mid, i)).data.prioridad_id, 'A');
+    const multi = {
+      ...base,
+      prioridad: 'C',
+      token: 'multi',
+      complemento: { marca: 'IRFM', analisis: [cat.id] },
+    };
+    const lot = await crear(multi);
+    assert.deepEqual(await crear(multi), lot);
+    const m1 = lot.muestras[0].id_Muestra,
+      m2 = lot.muestras[1].id_Muestra;
+    assert.equal((await id.detalle(m2, i)).data.prioridad_id, 'C');
+    const refs = await p.irfm_muestras.findMany({
+      where: { muestra_id_origen: { in: [m1, m2] } },
+      include: { ejecuciones: true },
+    });
+    assert.equal(refs.length, 2);
+    const sl = (await lab.detalle(m1, i)).data.solicitud_id;
+    for (const r of refs) {
+      await irfm.actualizar(
+        r.id,
+        'recibir',
+        { id_laboratorio: 'CONJ' + r.id },
+        l,
+      );
+      assert.equal(
+        (await lab.detalle(r.muestra_id_origen, i)).data
+          .fecha_ingreso_laboratorio,
+        null,
+      );
+      for (const accion of ['iniciar', 'terminar'])
+        await irfm.ejecutar(r.id, r.ejecuciones[0].id, accion, {}, l);
+      await completar(r.muestra_id_origen);
+      await op(r.muestra_id_origen, 'dictamen', { dictamen: 'APROBADO' });
+    }
+    await lab.reporte(sl, { resumen: 'Dos muestras' }, archivo, i);
+    await irfm.subirReportePdf(refs[0].id, archivo, l);
+    assert.equal(
+      (await lab.detalle(m1, v)).data.solicitud_id_lab.reportes.length,
+      0,
+    );
+    await irfm.subirReportePdf(refs[1].id, archivo, l);
+    const fecha = (await lab.detalle(m1, v)).data.solicitud_id_lab.liberada_en;
+    assert.ok(fecha);
+    for (const r of refs)
+      assert.deepEqual((await irfm.detalle(r.id, l)).data.liberado_en, fecha);
+    await envios.procesar();
+    await envios.procesar();
+    assert.equal(enviados.length, 4);
+    assert.equal(enviados.at(-1).adjuntos.length, 3);
+    await assert.rejects(
+      crear({
+        ...multi,
+        token: 'invalid',
+        complemento: { analisis: [9999999] },
+      }),
+    );
+    assert.equal(
+      await p.id_solicitudes.count({
+        where: { token: { endsWith: ':invalid' } },
+      }),
+      0,
+    );
     const interno = (
       await lab.crear(
         {
           ...base,
           trabajo: 'INTERNO',
           token: 'interno',
+          complemento: { marca: 'UST', analisis: [cat.id] },
           grupos: [{ producto_id, numero: 1 }],
         },
         null,
         i,
       )
     ).data.muestras[0].id_Muestra;
+    const complementoInterno = await p.irfm_muestras.findFirstOrThrow({
+      where: { muestra_id_origen: interno },
+    });
+    assert.equal(complementoInterno.cliente_id, null);
+    assert.equal(complementoInterno.vendedor_id, null);
+    assert.equal(complementoInterno.marca, 'UST');
     const tratamiento = (
       await p.id_procesos.findFirst({ where: { tipo: 'PROCESAMIENTO' } })
     ).id;
@@ -402,6 +492,15 @@ test('Solicitudes I+D, equipos, ciclos, CRM y liberación conjunta con IRFM', as
       { proceso_id: tratamiento, etapa: 'PROCESAMIENTO' },
     ]);
     await ejecutar(interno, ej, 'iniciar');
+    await assert.rejects(
+      lab.operar(
+        interno,
+        'terminar',
+        { ejecucion_id: ej },
+        { ...i, personaId: l.personaId },
+      ),
+      /tomó el trabajo/,
+    );
     const prueba = {
       inicial: 100,
       final: 105,
@@ -433,4 +532,13 @@ test('Solicitudes I+D, equipos, ciclos, CRM y liberación conjunta con IRFM', as
     await p.$disconnect();
     await pg.close();
   }
+});
+
+test('No descartar informes que superan juntos el límite por correo', () => {
+  const { separarInformes } = require('../dist/investigacion/envios.service');
+  const docs = [8, 2, 4, 7].map((n, i) => ({ id: i, tamano: n * 1024 * 1024 }));
+  assert.deepEqual(
+    separarInformes(docs).map((xs) => xs.map((x) => x.id)),
+    [[0, 1], [2], [3]],
+  );
 });

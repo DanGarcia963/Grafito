@@ -297,7 +297,7 @@ export class CrmService {
             fecha_recoleccion: true,
             fecha_ingreso_laboratorio: true,
             producto_id: true,
-            solicitud_id:true, caracterizacion:true, id_flujo_estructurado: true,
+            solicitud_id:true, solicitud_id_lab:{select:{liberada_en:true}},caracterizacion:true, id_flujo_estructurado: true,
             id_analisis_preliminar: true,
             id_procesamiento: true,
             id_analisis_final: true,
@@ -318,6 +318,10 @@ export class CrmService {
       },
     });
     if (!data) throw new NotFoundException('Oportunidad no encontrada');
+    if(u.area==='ventas')for(const m of data.muestras)if(m.solicitud_id){
+      m.id_ejecuciones=[];
+      if(!m.solicitud_id_lab?.liberada_en&&['APROBADO','RECHAZADO'].includes(m.estado_Muestra))m.estado_Muestra='EN_ANALISIS';
+    }
     return { success: true, data };
   }
   async cuentas(u: Usuario, q: string) {
@@ -1457,6 +1461,8 @@ export class CrmService {
       return r;
     });
     this.avisar(id);
+    this.eventos.notificar('ID_MUESTRA_ACTUALIZADA',{});
+    this.eventos.notificar('IRFM_ACTUALIZADO',{});
     return { success: true, data };
   }
 
@@ -1558,7 +1564,7 @@ export class CrmService {
       const automatico=await tx.id_envios.findUnique({where:{comercial_reporte_id:{comercial:true,reporte_id:rid}}});
       if(automatico){
         if(automatico.estado==='PENDIENTE')throw new ConflictException('El envío automático está pendiente. Verifica el correo del vendedor y la configuración de Mailjet.');
-        await tx.id_envios.update({where:{id:automatico.id},data:{estado:'PENDIENTE',siguiente:new Date(),intentos:0,enviado_en:null}});
+        await tx.id_envios.update({where:{id:automatico.id},data:{estado:'PENDIENTE',siguiente:new Date(),intentos:0,enviado_en:null,partes_enviadas:0}});
         await tx.id_reportes_oportunidad.update({where:{id:rid},data:{enviado_ventas_en:null,enviado_ventas_por:null,enviado_ventas_correo:null}});
         return {destinatario:null,version:reporte.version};
       }
