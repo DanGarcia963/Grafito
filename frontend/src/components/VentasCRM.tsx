@@ -420,6 +420,7 @@ export default function VentasCRM() {
     const eventos = [
       "CRM_OPORTUNIDAD_ACTUALIZADA",
       "ID_MUESTRA_ACTUALIZADA",
+      "IRFM_ACTUALIZADO",
       "MUESTRA_CREADA",
       "MUESTRA_ACTUALIZADA",
       "TANQUE_ACTUALIZADO",
@@ -911,7 +912,7 @@ export default function VentasCRM() {
           ["cuentas", "Prospectos y clientes"],
           ["oportunidades", "Oportunidades"],
           ["ordenes", "Órdenes de venta"],
-          ["muestras", "Muestras I+D"],
+          ["muestras", "I+D y servicio técnico"],
           ["irfm", "Muestras UST / IRFM"],
         ].map(([id, label]) => (
           <button
@@ -1645,7 +1646,9 @@ export default function VentasCRM() {
               oportunidad={{
                 id: detalle.id,
                 persona_id: detalle.persona_id,
-                nombre: detalle.cliente.nombre,
+                nombre: detalle.cliente.nombre, producto_id:detalle.producto_id,
+                cantidad_estimada:detalle.cantidad_estimada,unidad:detalle.unidad,
+                necesidad:detalle.necesidad,prioridad:detalle.prioridad,
               }}
               onRegistrada={(id) => {
                 setRegistro(false);
@@ -2204,7 +2207,7 @@ export default function VentasCRM() {
       {vista === "muestras" && (
         <>
           <p className={s.help}>
-            Registra muestras desde su oportunidad. Para muestras anteriores,
+            Solicita un servicio técnico aquí o registra un proyecto desde su oportunidad. Para muestras anteriores,
             abre una oportunidad de la misma cuenta y usa “Vincular muestra
             anterior”.
           </p>

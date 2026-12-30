@@ -7,7 +7,7 @@ import { EventsGateway } from '../events.gateway';
 import { TrazabilidadService } from '../trazabilidad/trazabilidad.service';
 import { Usuario } from '../auth/auth.service';
 import { texto, idValido, estandar, metricas, fichaValida, analisisEstructuradoValido, procesamientoEstructuradoValido } from './id.logic';
-const seleccion = {id_Muestra:true,no_Muestra:true,area_Muestra:true,
+const seleccion = {solicitud_id:true,id_cobrable:true,solicitud_id_lab:{select:{folio:true,trabajo:true,liberada_en:true,dictamen:true,prioridad:true}},id_Muestra:true,no_Muestra:true,area_Muestra:true,
   crm_oportunidades:{select:{etapa:true}},oportunidad_id:true,estado_Muestra:true,categoria_Muestra:true,etapa_Muestra:true,
  producto_id:true,cliente_id:true,vendedor_id:true,caracterizacion:true,
  id_flujo_estructurado:true,id_analisis_preliminar:true,id_procesamiento:true,id_analisis_final:true,
@@ -78,7 +78,8 @@ export class InvestigacionService {
      throw new ConflictException(`Ya existe este registro de catálogo (ID ${previo.id}). Selecciónalo para editarlo.`);
    let row:any;
    if(tipo==='proceso'){
-    const data={nombre,activo,estandar_segundos:estandar(body.estandar_segundos)};
+    if(body.tipo&&!['ANALISIS','PROCESAMIENTO'].includes(body.tipo))throw new BadRequestException('Tipo de proceso inválido');
+    const data={nombre,activo,...(body.tipo?{tipo:body.tipo as string}:{}),estandar_segundos:estandar(body.estandar_segundos)};
     row=id?await tx.id_procesos.update({where:{id},data:{...data,version:{increment:1}}}):await tx.id_procesos.create({data});
    }else row=id?await tx.id_viabilidades.update({where:{id},data:{nombre,activo}}):await tx.id_viabilidades.create({data:{nombre,activo}});
    await this.tiempos.evento(tx,{entidad:'MUESTRA_ID',entidad_id:0},1,'CATALOGO_ACTUALIZADO',{tipo,id:row.id,usuario:u.usuario,nombre});
@@ -119,11 +120,12 @@ if (!v) throw new BadRequestException(`Viabilidad no encontrada o inactiva para 
     return {total,data,prioridadPorMuestra:new Map<number,string|null>()};
    }
    const ids=await tx.$queryRaw<Array<{id_Muestra:number;prioridad:string|null}>>`
-    SELECT m."id_Muestra", o.prioridad::text AS prioridad
+    SELECT m."id_Muestra", COALESCE(o.prioridad::text,s.prioridad) AS prioridad
     FROM public.muestras AS m
     LEFT JOIN public.crm_oportunidades AS o ON o.id=m.oportunidad_id
+    LEFT JOIN public.id_solicitudes AS s ON s.id=m.solicitud_id
     WHERE m."area_Muestra"='INVESTIGACION_DESARROLLO'
-    ORDER BY CASE o.prioridad::text
+    ORDER BY (s.liberada_en IS NOT NULL), m.id_cobrable DESC, CASE COALESCE(o.prioridad::text,s.prioridad)
      WHEN 'URGENTE' THEN 0
      WHEN 'ALTA' THEN 1
      WHEN 'MEDIA' THEN 2
@@ -142,15 +144,15 @@ if (!v) throw new BadRequestException(`Viabilidad no encontrada o inactiva para 
   return {success:true,total:resultado.total,pagina,data:resultado.data.map(m=>({...m,...(u.area==='id'?{prioridad_oportunidad:resultado.prioridadPorMuestra.get(m.id_Muestra)??null}:{}),procesos_id:m.id_ejecuciones.map(p=>({...p,...metricas(p)}))}))};
  }
  async detalle(id:number,u:Usuario){const m=await this.muestra(this.prisma,id,u);return {success:true,data:{...m,procesos_id:m.id_ejecuciones.map(p=>({...p,...metricas(p)})),eventos:await this.prisma.proceso_eventos.findMany({where:{entidad:'MUESTRA_ID',entidad_id:id},orderBy:{id:'desc'},take:500})}};}
- async ficha(id:number,u:Usuario){await this.muestra(this.prisma,id,u);const f=await this.prisma.muestras.findUnique({where:{id_Muestra:id},select:{ficha_contenido:true,ficha_nombre:true,ficha_mime:true}});if(!f?.ficha_contenido)throw new NotFoundException('Sin ficha técnica');return f;}
+ async ficha(id:number,u:Usuario){const m=await this.muestra(this.prisma,id,u);const f=await this.prisma.muestras.findFirst({where:{...(m.solicitud_id?{solicitud_id:m.solicitud_id,ficha_contenido:{not:null}}:{id_Muestra:id}),...this.filtro(u)},select:{ficha_contenido:true,ficha_nombre:true,ficha_mime:true}});if(!f?.ficha_contenido)throw new NotFoundException('Sin ficha técnica');return f;}
  async planificar(id:number,body:any,u:Usuario){
   if(!Array.isArray(body?.procesos)||!body.procesos.length||body.procesos.length>50)throw new BadRequestException('Selecciona entre 1 y 50 procesos en orden');
   const ids=body.procesos.map(idValido);
   const result=await this.prisma.$transaction(async tx=>{
    await this.bloquear(tx,id,u);
-   const m=await this.muestra(tx,id,u),ciclo=m.id_ejecuciones.at(-1)?.ciclo??1;
-   if(m.id_flujo_estructurado)
-    throw new BadRequestException('Las muestras comerciales utilizan únicamente caracterización preliminar, procesamiento y caracterización final.');
+   const m=await this.muestra(tx,id,u);
+   if(m.solicitud_id)throw new ConflictException('Usa el plan de la solicitud de I+D');
+   const ciclo=m.id_ejecuciones.at(-1)?.ciclo??1;
    const anteriores=m.id_ejecuciones.filter(p=>p.ciclo===ciclo);
    const nuevo=body.nuevoCiclo===true;
    if(nuevo&&!['APROBADO','RECHAZADO'].includes(m.estado_Muestra))throw new BadRequestException('Finaliza el ciclo antes de abrir otro');
@@ -187,7 +189,8 @@ if (!v) throw new BadRequestException(`Viabilidad no encontrada o inactiva para 
  async proceso(id:number,ejecucion:number,accion:'iniciar'|'terminar',body:any,u:Usuario){
   const r=await this.prisma.$transaction(async tx=>{
    await this.bloquear(tx,id,u);
-   const m=await this.muestra(tx,id,u);if(!m.fecha_ingreso_laboratorio)throw new BadRequestException('Registra la recepción primero');
+   const m=await this.muestra(tx,id,u);
+   if(m.solicitud_id)throw new ConflictException('Usa el plan de la solicitud de I+D');if(!m.fecha_ingreso_laboratorio)throw new BadRequestException('Registra la recepción primero');
    const ciclo=m.id_ejecuciones.at(-1)?.ciclo,lista=m.id_ejecuciones.filter(p=>p.ciclo===ciclo),p=lista.find(p=>p.id===ejecucion);
    if(!p)throw new NotFoundException('Proceso no pertenece al ciclo actual');
    const ahora=new Date();
@@ -247,12 +250,12 @@ if (!v) throw new BadRequestException(`Viabilidad no encontrada o inactiva para 
   const r=await this.prisma.$transaction(async tx=>{
    await this.bloquear(tx,id,u);
    const m=await this.muestra(tx,id,u);
+   if(m.solicitud_id)throw new ConflictException('Usa el plan de la solicitud de I+D');
    if(['APROBADO','RECHAZADO'].includes(m.estado_Muestra))throw new BadRequestException('Ciclo ya finalizado');
    if(m.id_flujo_estructurado&&(!m.id_analisis_preliminar||!m.id_procesamiento||!m.id_analisis_final))throw new BadRequestException('Completa caracterización preliminar, procesamiento y caracterización final antes de dictaminar');
    const ciclo=m.id_ejecuciones.at(-1)?.ciclo,lista=m.id_ejecuciones.filter(p=>p.ciclo===ciclo);
-   // Muestras comerciales estructuradas siguen 3 etapas, sin plan paralelo
-   // de id_ejecuciones. El historial legacy permanece consultable.
-   if(!m.id_flujo_estructurado && (!lista.length||lista.some(p=>!p.fin)))
+   // En históricos estructurados el plan es opcional. Si se registró, debe concluirse.
+   if((!m.id_flujo_estructurado && !lista.length)||lista.some(p=>!p.fin))
     throw new BadRequestException('Completa todos los procesos');
    await tx.muestras.update({where:{id_Muestra:id},data:{estado_Muestra:body.dictamen as muestras_estado_Muestra}});
    await this.tiempos.transicion(tx,this.ctx(id),null);
@@ -262,7 +265,7 @@ if (!v) throw new BadRequestException(`Viabilidad no encontrada o inactiva para 
  async reporte(q:{desde?:string;hasta?:string;pagina?:string}){
   const desde=q.desde?new Date(q.desde):undefined,hasta=q.hasta?new Date(q.hasta):undefined;
   if((desde&&isNaN(+desde))||(hasta&&isNaN(+hasta))||(desde&&hasta&&desde>hasta))throw new BadRequestException('Fechas inválidas');
-  const where:Prisma.id_ejecucionesWhereInput={muestras:{area_Muestra:'INVESTIGACION_DESARROLLO'},...(desde||hasta?{inicio:{gte:desde,lt:hasta}}:{})};
+  const where:Prisma.id_ejecucionesWhereInput={muestras:{solicitud_id:null,area_Muestra:'INVESTIGACION_DESARROLLO'},...(desde||hasta?{inicio:{gte:desde,lt:hasta}}:{})};
   const pagina=q.pagina?idValido(q.pagina):1;
   const [total,data]=await this.prisma.$transaction([this.prisma.id_ejecuciones.count({where}),this.prisma.id_ejecuciones.findMany({where,orderBy:{id:'asc'},take:200,skip:(pagina-1)*200,include:{muestras:{select:{no_Muestra:true,producto_id:true,cliente_id:true}}}})]);
   return {success:true,total,pagina,data:data.map(p=>({...p,...metricas(p)}))};

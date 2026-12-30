@@ -1,3 +1,6 @@
+import {correoVendedorConfigurado} from '../correo/vendedor';
+import { liberar, limpiarLiberacion, pdf, validarLiberacion } from '../investigacion/laboratorio.logic';
+import { faltaIrfm } from '../investigacion/liberacion';
 import { especificacionesValidas } from '../inventario/especificaciones.logic';
 import { DATOS_FIJOS_UST } from '../manifiestos.emision';
 import {
@@ -99,16 +102,6 @@ function datosArchivoCuenta(file?: ArchivoCuenta) {
     throw new BadRequestException('Formato no admitido. Usa PDF, Word, JPG o PNG.');
   const mime = pdf ? 'application/pdf' : jpg ? 'image/jpeg' : png ? 'image/png' : doc ? 'application/msword' : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
   return { nombre: file.originalname.replace(/[\r\n\\/]/g, '_').slice(0, 255), mime };
-}
-function correoVendedorConfigurado(personaId: number): string | null {
-  try {
-    const users = JSON.parse(process.env.UST_USUARIOS_JSON || '[]');
-    if (!Array.isArray(users)) return null;
-    const user = users.find((item: any) => Number(item?.personaId) === personaId && Array.isArray(item?.areas) && item.areas.includes('ventas'));
-    return correoValido(user?.correo) ? user.correo.trim() : null;
-  } catch {
-    return null;
-  }
 }
 function origenFrontend(): string {
   const configured = process.env.FRONTEND_URL?.split(',')[0]?.trim();
@@ -304,11 +297,11 @@ export class CrmService {
             fecha_recoleccion: true,
             fecha_ingreso_laboratorio: true,
             producto_id: true,
-            id_flujo_estructurado: true,
+            solicitud_id:true, caracterizacion:true, id_flujo_estructurado: true,
             id_analisis_preliminar: true,
             id_procesamiento: true,
             id_analisis_final: true,
-            id_ejecuciones: true,
+            id_ejecuciones: u.area==='id'?{include:{pruebas:{orderBy:{prueba:'asc'}}}}:true,
           },
         },
         cotizaciones: {
@@ -316,7 +309,7 @@ export class CrmService {
           include: { producto: true },
           orderBy: { version: 'desc' },
         },
-        reportes_id: { omit: sinArchivo, orderBy: { version: 'desc' } },
+        reportes_id: { where: u.area==='id'?{}:{publicado_en:{not:null}}, omit: sinArchivo, orderBy: { version: 'desc' } },
         costos_oportunidad: {
           where: { reporte: { is: { estado: 'PUBLICADO' } } },
           orderBy: { version: 'desc' },
@@ -1331,7 +1324,7 @@ export class CrmService {
           cliente_id: o.persona_id,
         },
       });
-      if (!m || m.oportunidad_id)
+      if (!m || m.oportunidad_id || m.solicitud_id)
         throw new BadRequestException(
           'Muestra no disponible para esta cuenta y vendedor',
         );
@@ -1384,12 +1377,18 @@ export class CrmService {
         throw new BadRequestException(
           'Se requiere al menos una muestra aprobada',
         );
+      const solicitudes = [...new Set(muestras.flatMap(m=>m.solicitud_id?[m.solicitud_id]:[]))];
+      if(solicitudes.length) {
+        pdf(f);
+        await validarLiberacion(tx,solicitudes);
+      }
+      const espera = solicitudes.length>0 && await faltaIrfm(tx,solicitudes);
       const last = await tx.id_reportes_oportunidad.findFirst({
         where: { oportunidad_id: id },
         orderBy: { version: 'desc' },
       });
       await tx.id_reportes_oportunidad.updateMany({
-        where: { oportunidad_id: id, estado: 'PUBLICADO' },
+        where: { oportunidad_id: id, estado: {in: solicitudes.length?['PUBLICADO','BORRADOR']:['PUBLICADO']} },
         data: {
           estado: 'ANULADO',
           anulado_en: new Date(),
@@ -1407,12 +1406,12 @@ export class CrmService {
         data: {
           oportunidad_id: id,
           version: (last?.version ?? 0) + 1,
-          estado: 'PUBLICADO',
+          estado: espera?'BORRADOR':'PUBLICADO',
           resultado: b.resultado,
           resumen: texto(b.resumen, 8000),
           observaciones: opc(b.observaciones),
           muestras_ciclos: muestras.map((m) => ({
-            muestra_id: m.id_Muestra,
+            muestra_id: m.id_Muestra, solicitud_id:m.solicitud_id, trabajo:m.caracterizacion,
             ficha_nombre: m.ficha_nombre,
             // Las muestras estructuradas no requieren plan de id_ejecuciones.
             // Preservar el ciclo histórico cuando exista, sin guardar -Infinity.
@@ -1427,10 +1426,16 @@ export class CrmService {
           ...this.archivo(f),
           creado_por: u.usuario,
           publicado_por: u.usuario,
-          publicado_en: new Date(),
+          publicado_en: espera?null:new Date(),
         },
         omit: sinArchivo,
       });
+      if(espera){
+        await tx.id_solicitudes.updateMany({where:{id:{in:solicitudes}},data:{...limpiarLiberacion,dictamen:'ESPERA_IRFM'}});
+        await eventoCrm(tx,o,u,'MUESTRA_ASOCIADA','Reporte de I+D en espera de IRFM',{estado_tecnico:'EN_ANALISIS'});
+        return r;
+      }
+      await liberar(tx,solicitudes,r.resultado,u.usuario);
       await eventoCrm(
         tx,
         o,
@@ -1532,6 +1537,7 @@ export class CrmService {
         },
         data: { estado: 'CANCELADA', token_respuesta_hash: null, token_respuesta_expira: null },
       });
+      await tx.id_solicitudes.updateMany({where:{muestras:{some:{oportunidad_id:id}}},data:limpiarLiberacion});
       await eventoCrm(tx, o, u, 'REPORTE_ID_ANULADO', motivo, {
         estado_tecnico: 'PENDIENTE',
         ...(cerradas.includes(o.etapa)
@@ -1549,6 +1555,13 @@ export class CrmService {
         where: { id: rid, oportunidad_id: id, estado: 'PUBLICADO' },
       });
       if (!reporte) throw new NotFoundException('Reporte publicado no encontrado.');
+      const automatico=await tx.id_envios.findUnique({where:{comercial_reporte_id:{comercial:true,reporte_id:rid}}});
+      if(automatico){
+        if(automatico.estado==='PENDIENTE')throw new ConflictException('El envío automático está pendiente. Verifica el correo del vendedor y la configuración de Mailjet.');
+        await tx.id_envios.update({where:{id:automatico.id},data:{estado:'PENDIENTE',siguiente:new Date(),intentos:0,enviado_en:null}});
+        await tx.id_reportes_oportunidad.update({where:{id:rid},data:{enviado_ventas_en:null,enviado_ventas_por:null,enviado_ventas_correo:null}});
+        return {destinatario:null,version:reporte.version};
+      }
       const perfilVendedor = await tx.crm_perfiles_comerciales.findUnique({
         where: { persona_id: oportunidad.vendedor_id },
         select: { correo: true },
@@ -1593,7 +1606,7 @@ export class CrmService {
       return { destinatario, version: reporte.version };
     }, { maxWait: 5_000, timeout: 30_000 });
     this.avisar(id);
-    return { success: true, mensaje: `Reporte v${resultado.version} enviado a ${resultado.destinatario}.`, ...resultado };
+    return { success: true, mensaje: resultado.destinatario?`Reporte v${resultado.version} enviado a ${resultado.destinatario}.`:"Reenvío solicitado.", ...resultado };
   }
   private async habilitada(
     tx: Prisma.TransactionClient,
@@ -2524,7 +2537,7 @@ export class CrmService {
             where: { id, oportunidad: this.scope(u) },
           })
         : await this.prisma.id_reportes_oportunidad.findFirst({
-            where: { id, oportunidad: this.scope(u) },
+            where: { id, oportunidad: this.scope(u), ...(u.area==='id'?{}:{publicado_en:{not:null}}) },
           });
     if (
       tipo === 'reporte' &&

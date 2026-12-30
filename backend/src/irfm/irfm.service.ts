@@ -1,3 +1,4 @@
+import { bloquearGrupo, concluirDesdeIrfm } from '../investigacion/liberacion';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { createHash } from 'crypto';
@@ -104,6 +105,11 @@ export class IrfmService {
    let clienteId:number, vendedorId:number|null=null, vendedorNombre:string|null=null, tipoAceite:string, origenId:number|null=null;
    if(origen==='ID'){
     origenId=idValido(body.muestra_id_origen);
+    const grupo=await bloquearGrupo(tx,origenId,u);
+    if(grupo?.solicitud_id){
+     const solicitud=await tx.id_solicitudes.findUniqueOrThrow({where:{id:grupo.solicitud_id}});
+     if(solicitud.liberada_en)throw new ConflictException('El reporte de I+D ya fue cargado. Abre otro ciclo antes de solicitar análisis.');
+    }
     const m=await tx.muestras.findFirst({where:{id_Muestra:origenId,area_Muestra:'INVESTIGACION_DESARROLLO'},select:{cliente_id:true,vendedor_id:true,productos_materiales:{select:{nombre_Producto:true}},personas_muestras_vendedor_idTopersonas:{select:{nombre:true}}}});
     if(!m||!m.cliente_id)throw new NotFoundException('Muestra de I+D sin cliente o no encontrada.');
     clienteId=m.cliente_id; vendedorId=m.vendedor_id; vendedorNombre=m.personas_muestras_vendedor_idTopersonas?.nombre??null;
@@ -188,9 +194,14 @@ export class IrfmService {
   ]);
   return {success:true,data:{...m,tramos,eventos,regla_urgencia_irfm:m.marca==='IRFM'&&m.origen!=='ID'&&usaUrgenciaIrfm(eventos.find(e=>e.accion==='REGISTRADA')?.detalle)}};
  }
+ private async visible(m:Row,u:Usuario){
+  if(u.area!=='ventas'||!m.muestra_id_origen)return true;
+  const origen=await this.prisma.muestras.findUnique({where:{id_Muestra:m.muestra_id_origen},select:{solicitud_id:true,solicitud_id_lab:{select:{liberada_en:true}}}});
+  return !origen?.solicitud_id||!!origen.solicitud_id_lab?.liberada_en;
+ }
  async reportesPdf(id:number,u:Usuario){
   const m=await this.muestra(this.prisma,id,u);
-  if(u.area!=='irfm'&&m.estado!=='LIBERADA')return {success:true,data:[]};
+  if(u.area!=='irfm'&&(m.estado!=='LIBERADA'||!await this.visible(m,u)))return {success:true,data:[]};
   const data=await this.prisma.$queryRaw<any[]>`SELECT id,version,nombre,tamano,sha256,subido_en,subido_por FROM public.irfm_reportes_pdf WHERE muestra_id=${id} ORDER BY version DESC`;
   return {success:true,data};
  }
@@ -216,12 +227,13 @@ export class IrfmService {
     await this.evento(tx,id,u,'REPORTE_PDF_CARGADO',{documento_id:doc.id,version,nombre,sha256});
    }
    if(liberar)await this.cambiar(tx,m,u,'LIBERADA',{liberado_en:new Date(),observaciones_irfm:texto(body.observaciones,4000),disposicion:texto(body.disposicion,150)},{documento_id:doc.id,version:doc.version,automatica:true});
+   if(liberar)await concluirDesdeIrfm(tx,m.muestra_id_origen,u);
    return doc;
   });this.avisar();return {success:true,data};
  }
  async descargarReportePdf(id:number,documentoId:number,u:Usuario){
   const m=await this.muestra(this.prisma,id,u);
-  if(u.area!=='irfm'&&m.estado!=='LIBERADA')throw new NotFoundException('Reporte no disponible.');
+  if(u.area!=='irfm'&&(m.estado!=='LIBERADA'||!await this.visible(m,u)))throw new NotFoundException('Reporte no disponible.');
   const [doc]=await this.prisma.$queryRaw<{nombre:string;contenido:Uint8Array}[]>`SELECT nombre,contenido FROM public.irfm_reportes_pdf WHERE muestra_id=${id} AND id=${documentoId}`;
   if(!doc)throw new NotFoundException('Reporte no encontrado.');
   return {nombre:doc.nombre,buffer:Buffer.from(doc.contenido)};
@@ -265,6 +277,7 @@ export class IrfmService {
      const motivo=texto(body.motivo,2000,true)!;
      await this.cambiar(tx,m,u,'CANCELADA',{cancelado_en:ahora,motivo_cancelacion:motivo},{motivo});
     }else throw new BadRequestException('Acción no válida.');
+    if(accion==='liberar')await concluirDesdeIrfm(tx,m.muestra_id_origen,u);
     return this.muestra(tx,id,u);
    });this.avisar();return {success:true,data};
   }catch(e){if(e instanceof Prisma.PrismaClientKnownRequestError&&e.code==='P2002')throw new ConflictException('El ID de laboratorio ya está asignado a otra muestra.');throw e;}
