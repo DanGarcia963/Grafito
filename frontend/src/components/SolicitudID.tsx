@@ -14,7 +14,7 @@ export const campo = "block w-full mt-1 rounded-lg border border-slate-300 p-2";
 export const fila = "flex flex-wrap gap-3 items-end";
 export const grid = "grid gap-3 sm:grid-cols-2";
 export const boton =
-  "bg-blue-700 rounded-lg px-4 py-2 text-white font-semibold disabled:opacity-50";
+  "bg-teal-700 hover:bg-teal-800 rounded-md px-3 py-2 text-white font-medium disabled:opacity-50";
 export const hora = (v: string) =>
   v
     ? new Date(v).toLocaleString("es-MX", { timeZone: "America/Mexico_City" })

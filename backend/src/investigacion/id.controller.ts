@@ -22,7 +22,7 @@ export class InvestigacionController {
  @Areas('ventas') @Post('muestras') @UseInterceptors(FileInterceptor('ficha',{limits:{fileSize:10*1024*1024,files:1}}))
  crear(@Body() body:any,@UploadedFile() ficha:any,@Req() req:any){return this.servicio.crear(body,ficha,req.usuario);}
 
- @Get('muestras') listar(@Req() req:any,@Query('pagina') pagina:string){return this.servicio.listar(req.usuario,pagina);}
+ @Get('muestras') listar(@Req() req:any,@Query('pagina') pagina:string,@Query('historial') historial?:string,@Query('q') q?:string,@Query('prioridad') prioridad?:string,@Query('estado') estado?:string){return this.servicio.listar(req.usuario,pagina,{historial,q,prioridad,estado});}
 
  @Get('muestras/:id') detalle(@Param('id',ParseIntPipe) id:number,@Req() req:any){return this.servicio.detalle(id,req.usuario);}
 
