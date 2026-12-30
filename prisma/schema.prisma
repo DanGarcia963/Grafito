@@ -337,6 +337,16 @@ model movimientos_inventario {
 }
 
 model muestras {
+  solicitud_id Int?
+  solicitud_id_lab id_solicitudes? @relation(fields:[solicitud_id], references:[id], onDelete:Restrict)
+  id_anio Int?
+  id_consecutivo Int?
+  id_cobrable Boolean @default(false)
+  id_cantidad Decimal? @db.Decimal(14,4)
+  id_unidad String?
+  id_contratipos id_contratipos[]
+  @@unique([id_anio,id_consecutivo])
+  @@index([solicitud_id])
   prioridad_laboratorio String @default("B") @db.VarChar(1)
   registrado_laboratorio_en DateTime @default(now()) @db.Timestamptz(6)
   solicitudes_irfm irfm_muestras[]
@@ -501,6 +511,8 @@ model parametros_laboratorio {
 }
 
 model personas {
+  tareas_id id_ejecuciones[]
+  ejecuciones_id id_ejecuciones[] @relation("id_ejecutor")
   irfm_siglas irfm_siglas_cliente[]
   irfm_lotes irfm_lotes[]
   irfm_como_cliente irfm_muestras[] @relation("irfm_cliente")
@@ -559,6 +571,7 @@ model personas {
 }
 
 model productos_materiales {
+  propuestas_id id_contratipos[]
   /// Configuración por producto: campos permitidos y límites de peso de contenedores.
   configuracion_operativa Json? @db.JsonB
   id_Produc_Mater           Int                             @id @default(autoincrement())
@@ -1358,6 +1371,20 @@ model crm_ov_contenedores {
 }
 
 model id_ejecuciones {
+  etapa String?
+  asignado_id Int?
+  asignado personas? @relation(fields:[asignado_id], references:[id_Persona], onDelete:Restrict)
+  ejecutor_id Int?
+  ejecutor personas? @relation("id_ejecutor", fields:[ejecutor_id], references:[id_Persona], onDelete:Restrict)
+  validado_por String?
+  validado_en DateTime?
+  observaciones String?
+  valor Decimal? @db.Decimal(20,8)
+  unidad String?
+  tramos id_ejecuciones_tramos[]
+  pruebas id_formulaciones[]
+  @@index([asignado_id])
+  @@index([ejecutor_id])
   id                Int         @id @default(autoincrement())
   muestra_id        Int
   proceso_id        Int
@@ -1381,6 +1408,7 @@ model id_ejecuciones {
 }
 
 model id_procesos {
+  tipo String @default("ANALISIS")
   id                Int              @id @default(autoincrement())
   nombre            String           @unique @db.VarChar(100)
   estandar_segundos Int?
@@ -2152,3 +2180,129 @@ model irfm_ejecuciones {
   @@index([analisis_id], map:"irfm_ejecucion_analisis_idx")
 }
 
+
+// La solicitud agrupa muestras físicas. Los registros anteriores no cambian de flujo.
+model id_solicitudes {
+  id Int @id @default(autoincrement())
+  token String @unique
+  folio String @unique
+  trabajo String
+  objetivo String
+  origen String?
+  prioridad String
+  creado_por String
+  creado_en DateTime @default(now())
+  compromiso DateTime?
+  liberada_en DateTime?
+  enviada_cliente_en DateTime?
+  dictamen String?
+  muestras muestras[]
+  reportes id_reportes_solicitud[]
+  envios id_envios[]
+  @@index([creado_en])
+}
+
+model id_consecutivos {
+  anio Int @id
+  solicitudes Int
+  muestras Int
+}
+
+model id_paquetes {
+  id Int @id @default(autoincrement())
+  nombre String @unique
+  trabajo String
+  pasos Json
+  activo Boolean @default(true)
+}
+
+model id_equipos {
+  id Int @id @default(autoincrement())
+  codigo String @unique
+  nombre String
+  marca String?
+  modelo String?
+  area String @default("I+D")
+  procesos Int[]
+  capacidad Int
+  estado String @default("DISPONIBLE")
+  alta DateTime @default(now())
+  tramos id_ejecuciones_tramos[]
+}
+
+model id_ejecuciones_tramos {
+  id Int @id @default(autoincrement())
+  ejecucion_id Int?
+  ejecucion id_ejecuciones? @relation(fields:[ejecucion_id], references:[id], onDelete:Restrict)
+  equipo_id Int?
+  equipo id_equipos? @relation(fields:[equipo_id], references:[id], onDelete:Restrict)
+  tipo String
+  usuario String
+  persona_id Int
+  inicio DateTime
+  fin DateTime?
+  motivo String?
+  @@index([ejecucion_id,fin])
+  @@index([equipo_id,fin])
+  @@index([inicio])
+}
+
+model id_formulaciones {
+  id Int @id @default(autoincrement())
+  ejecucion_id Int
+  ejecucion id_ejecuciones @relation(fields:[ejecucion_id], references:[id], onDelete:Restrict)
+  prueba Int
+  inicial Decimal @db.Decimal(14,4)
+  final Decimal @db.Decimal(14,4)
+  unidad String
+  materiales Json
+  resultado String
+  usuario String
+  fecha DateTime @default(now())
+  @@unique([ejecucion_id,prueba])
+}
+
+model id_contratipos {
+  id Int @id @default(autoincrement())
+  muestra_id Int
+  muestra muestras @relation(fields:[muestra_id], references:[id_Muestra], onDelete:Restrict)
+  ciclo Int
+  tipo String
+  comparacion String
+  producto_id Int?
+  producto productos_materiales? @relation(fields:[producto_id],references:[id_Produc_Mater],onDelete:Restrict)
+  nombre String
+  unidad productos_materiales_UM
+  usuario String
+  fecha DateTime @default(now())
+  @@index([muestra_id,ciclo])
+  @@index([producto_id])
+}
+
+model id_reportes_solicitud {
+  id Int @id @default(autoincrement())
+  solicitud_id Int
+  solicitud id_solicitudes @relation(fields:[solicitud_id],references:[id],onDelete:Restrict)
+  version Int
+  nombre String
+  contenido Bytes
+  resumen String
+  muestras_ciclos Json
+  usuario String
+  fecha DateTime @default(now())
+  @@unique([solicitud_id,version])
+}
+
+model id_envios {
+  id Int @id @default(autoincrement())
+  solicitud_id Int
+  solicitud id_solicitudes @relation(fields:[solicitud_id],references:[id],onDelete:Restrict,onUpdate:NoAction)
+  comercial Boolean
+  reporte_id Int
+  estado String @default("PENDIENTE")
+  intentos Int @default(0)
+  siguiente DateTime @default(now())
+  enviado_en DateTime?
+  @@unique([comercial,reporte_id])
+  @@index([estado,siguiente])
+}

@@ -94,8 +94,9 @@ export async function reiniciarTecnico(
 ) {
   if (o.etapa === 'GANADA')
     throw new ConflictException('La venta ya fue confirmada. Registra una nueva oportunidad para otro análisis comercial');
+  await tx.id_solicitudes.updateMany({where:{muestras:{some:{oportunidad_id:o.id}},dictamen:'ESPERA_IRFM'},data:{dictamen:null}});
   await tx.id_reportes_oportunidad.updateMany({
-    where: { oportunidad_id: o.id, estado: 'PUBLICADO' },
+    where: { oportunidad_id: o.id, estado: {in:['PUBLICADO','BORRADOR']} },
     data: { estado: 'ANULADO', anulado_en: new Date(), motivo_anulacion: nota },
   });
   await tx.crm_cotizaciones.updateMany({

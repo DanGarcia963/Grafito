@@ -120,8 +120,7 @@ test('CRM integral: prospecto, varias muestras, reporte, revisiones, compra, rec
         seller,
       )
     ).data;
-    const same = (await crm.guardarCuenta({ nombre: 'ALFA' }, seller)).data;
-    assert.equal(same.persona_id, account.persona_id);
+    await assert.rejects(crm.guardarCuenta({ nombre: "ALFA" }, seller), /Ya existe una persona/);
     await assert.rejects(
       crm.guardarCuenta({ nombre: 'Sin origen' }, seller),
       /Selecciona el origen del prospecto/,
@@ -146,8 +145,11 @@ test('CRM integral: prospecto, varias muestras, reporte, revisiones, compra, rec
       /Indica a cuál exposición/,
     );
     const productoRegistrado = await id.crearProducto({ nombre: 'Producto por texto', UM: 'Litros' }, seller);
-    const productoDuplicado = await id.crearProducto({ nombre: 'PRODUCTO POR TEXTO', UM: 'Litros' }, seller);
-    assert.equal(productoRegistrado.data.id_Produc_Mater, productoDuplicado.data.id_Produc_Mater);
+    await assert.rejects(
+      id.crearProducto({ nombre: 'PRODUCTO POR TEXTO', UM: 'Litros' }, seller),
+      /Ya existe el producto/,
+    );
+    assert.ok(productoRegistrado.data.id_Produc_Mater > 0);
     const documento = await crm.subirDocumentoCuenta(
       account.persona_id,
       'CONSTANCIA_FISCAL',
@@ -530,10 +532,7 @@ test('CRM integral: prospecto, varias muestras, reporte, revisiones, compra, rec
       },
     });
     assert.equal(asignacion.orden_produccion_id, op.id_Orden_Produc);
-    assert.equal(
-      (await crm.produccion(venta.id, plan, seller)).data.id_Orden_Produc,
-      op.id_Orden_Produc,
-    );
+    await assert.rejects(crm.produccion(venta.id, plan, seller), /Ya existe la OP/);
     const {
       ProductionService,
     } = require('../dist/production/production.service');
@@ -581,9 +580,9 @@ test('CRM integral: prospecto, varias muestras, reporte, revisiones, compra, rec
       consumos: [{ reserva_id: reserva.id, cantidad: '40' }],
     };
     const lote1 = (await produccion.iniciarLote(inicio, operario)).data;
-    assert.equal(
-      (await produccion.iniciarLote(inicio, operario)).data.id_Lote_Produccion,
-      lote1.id_Lote_Produccion,
+    await assert.rejects(
+      produccion.iniciarLote(inicio, operario),
+      /ya fue iniciado/,
     );
     assert.equal(
       await p.movimientos_inventario.count({
@@ -647,11 +646,11 @@ test('CRM integral: prospecto, varias muestras, reporte, revisiones, compra, rec
         operario,
       )
     ).data;
-    await produccion.descargar(
+    await assert.rejects(produccion.descargar(
       lote1.id_Lote_Produccion,
       { cantidad: '39.5', ubicacion_id: ubicacion.id },
       operario,
-    );
+    ), /ya tiene un PT registrado/);
     assert.equal(
       await p.movimientos_inventario.count({
         where: { tipo: 'ENTRADA_PRODUCCION' },
@@ -674,6 +673,30 @@ test('CRM integral: prospecto, varias muestras, reporte, revisiones, compra, rec
         operario,
       )
     ).data;
+    await assert.rejects(produccion.descargar(lote2.id_Lote_Produccion,{ cantidad:'58', ubicacion_id:ubicacion.id },operario), /liberación final de Calidad/);
+    assert.equal(await p.lotes_inventario.count({where:{lote_produccion_id:lote2.id_Lote_Produccion}}),0);
+    await produccion.actualizarEstatusTanque({tanqueId:tanque.id_Equipos_Tanques,estatus_proceso:'MUESTREO'});
+    const segunda=await p.muestras.findFirstOrThrow({where:{lote_id:lote2.id_Lote_Produccion}});
+    await p.muestras.update({where:{id_Muestra:segunda.id_Muestra},data:{categoria_Muestra:'MUESTRA_AJUSTADO'}});
+    await calidad.cambiarEtapaMuestra(segunda.id_Muestra, 'RECIBIR');
+    await calidad.cambiarEtapaMuestra(segunda.id_Muestra, 'INICIAR');
+    await calidad.finalizarAnalisis({
+      idMuestra: segunda.id_Muestra,
+      tipoMuestra: 'MUESTRA_AJUSTADO',
+      dictamen: 'APROBADO',
+      analistaNombre: 'Laboratorio',
+      mediciones: [{ id_Parametro: parametro.id_Parametro, valor: '1.1' }],
+    });
+    await calidad.subirCertificadoCalidad(
+      segunda.id_Muestra,
+      { folio_Certificado: 'CERT-2', no_Certificado: 'N-2', fecha_Emision: new Date().toISOString().slice(0, 10) },
+      { ...pdf, mimetype: 'application/pdf', originalname: 'certificado.pdf' },
+      { personaId: 2 },
+    );
+    await produccion.actualizarEstatusTanque({
+      tanqueId: tanque.id_Equipos_Tanques,
+      estatus_proceso: 'LIBERADO_CALIDAD',
+    });
     await produccion.descargar(
       lote2.id_Lote_Produccion,
       { cantidad: '58', ubicacion_id: ubicacion.id },
@@ -686,7 +709,7 @@ test('CRM integral: prospecto, varias muestras, reporte, revisiones, compra, rec
       (await produccion.stock()).data
         .find((x) => x.lote_inventario_id === material2.id)
         .disponible.toString(),
-      '0',
+      '58',
     );
     const recepcionBody = {
       folio: 'REC-1',
@@ -699,7 +722,10 @@ test('CRM integral: prospecto, varias muestras, reporte, revisiones, compra, rec
     const recepcion = (
       await produccion.recibirMaterial(recepcionBody, operario)
     ).data;
-    await produccion.recibirMaterial(recepcionBody, operario);
+    await assert.rejects(
+      produccion.recibirMaterial(recepcionBody, operario),
+      /Ya existe la recepción/,
+    );
     assert.equal(await p.lotes_llegada.count(), 1);
     const entrada = await p.lotes_inventario.findFirst({
       where: { recepcion_id: recepcion.id },
@@ -728,15 +754,7 @@ test('CRM integral: prospecto, varias muestras, reporte, revisiones, compra, rec
     const mp = await p.muestras.findFirst({
       where: { lote_inventario_id: entrada.id },
     });
-    await calidad.cambiarEtapaMuestra(mp.id_Muestra, 'RECIBIR');
-    await calidad.cambiarEtapaMuestra(mp.id_Muestra, 'INICIAR');
-    await calidad.finalizarAnalisis({
-      idMuestra: mp.id_Muestra,
-      tipoMuestra: 'MUESTRA_AJUSTADO',
-      dictamen: 'APROBADO',
-      analistaNombre: 'Laboratorio',
-      mediciones: [{ id_Parametro: parametro.id_Parametro, valor: '1.1' }],
-    });
+    assert.equal(mp, null, "La recepción se libera con el checklist, sin crear muestras de calidad");
     assert.equal(
       (await produccion.stock()).data
         .find((x) => x.lote_inventario_id === entrada.id)
