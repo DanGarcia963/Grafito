@@ -85,6 +85,7 @@ export default function SolicitudID({
     [busy, setBusy] = useState(false),
     [grupos, setGrupos] = useState([0]),
     [token] = useState(() => crypto.randomUUID());
+  const [conjunta, setConjunta] = useState(false);
   const [tipo, setTipo] = useState(
     oportunidad ? "REGENERACION" : area === "id" ? "INTERNO" : "SERVICIO",
   );
@@ -100,6 +101,16 @@ export default function SolicitudID({
     const d = new FormData(e.currentTarget);
     d.set("token", token);
     d.set("trabajo", tipo);
+    if (conjunta)
+      d.set(
+        "complemento",
+        JSON.stringify({
+          marca: d.get("laboratorio"),
+          prioridad: d.get("prioridad_lab"),
+          analisis: d.getAll("analisis"),
+          observaciones: d.get("nota_lab"),
+        }),
+      );
     if (oportunidad) d.set("oportunidad_id", String(oportunidad.id));
     for (const k of ["fecha_recoleccion", "compromiso"])
       if (d.get(k)) d.set(k, new Date(String(d.get(k))).toISOString());
@@ -108,9 +119,10 @@ export default function SolicitudID({
       JSON.stringify(
         grupos.map((n) =>
           Object.fromEntries(
-            ["producto_id", "numero", "cobrables", "cantidad", "unidad"].map(
-              (k) => [k, d.get(k + n)],
-            ),
+            ["producto_id", "numero", "cobrables"].map((k) => [
+              k,
+              d.get(k + n),
+            ]),
           ),
         ),
       ),
@@ -146,7 +158,8 @@ export default function SolicitudID({
       title={oportunidad ? "Solicitar análisis a I+D" : tipos[tipo]}
       description={
         oportunidad
-          ? oportunidad.nombre + " · Prioridad " + oportunidad.prioridad
+          ? oportunidad.nombre +
+            " · Prioridad de laboratorio A o AA para muestras cobrables"
           : area === "ventas"
             ? "Para clientes existentes. No genera una oportunidad comercial."
             : "Investigación de UST sin cliente ni vendedor."
@@ -189,8 +202,8 @@ export default function SolicitudID({
               )}
               <label>
                 Prioridad
-                <select className={campo} name="prioridad" defaultValue="MEDIA">
-                  {["URGENTE", "ALTA", "MEDIA", "BAJA"].map((p) => (
+                <select className={campo} name="prioridad" defaultValue="B">
+                  {["A", "B", "C"].map((p) => (
                     <option key={p}>{p}</option>
                   ))}
                 </select>
@@ -281,17 +294,66 @@ export default function SolicitudID({
             />
           </label>
         </div>
+        <section className="space-y-3 rounded-xl border border-teal-200 p-4 bg-teal-50 text-slate-900">
+          <label className="font-semibold">
+            <input
+              type="checkbox"
+              checked={conjunta}
+              onChange={(e) => setConjunta(e.target.checked)}
+            />{" "}
+            Solicitud conjunta con IRFM o UST
+          </label>
+          {conjunta && (
+            <>
+              <p className="text-sm">
+                Se pedirá el mismo complemento por cada muestra. Cada
+                laboratorio registra su recepción. La entrega espera todos los
+                análisis e informes de la solicitud.
+              </p>
+              <div className={grid}>
+                <label>
+                  Laboratorio
+                  <select className={campo} name="laboratorio">
+                    <option>IRFM</option>
+                    <option>UST</option>
+                  </select>
+                </label>
+                <label>
+                  Prioridad del complemento
+                  <select className={campo} name="prioridad_lab">
+                    <option>A</option>
+                    <option>B</option>
+                    <option>C</option>
+                  </select>
+                </label>
+              </div>
+              <h3 className="font-semibold">Análisis complementarios</h3>
+              <div className={grid + " max-h-56 overflow-auto"}>
+                {catalogo.analisis?.map((x: any) => (
+                  <label key={x.id}>
+                    <input name="analisis" type="checkbox" value={x.id} />{" "}
+                    {x.nombre} {x.metodo}
+                  </label>
+                ))}
+              </div>
+              <label>
+                Indicaciones para el laboratorio
+                <input name="nota_lab" maxLength={4000} className={campo} />
+              </label>
+            </>
+          )}
+        </section>
         <h3 className="font-bold">Muestras por producto</h3>
         <p>
           {tipo !== "INTERNO"
-            ? "Las primeras muestras cobrables de cada grupo tienen prioridad en la cola de I+D. "
+            ? "Las primeras muestras cobrables de cada grupo tienen prioridad AA en I+D. "
             : ""}
-          La cantidad física por muestra es opcional.
+          Cada muestra recibe un folio anual individual.
         </p>
         {grupos.map((n) => (
           <fieldset
             key={n}
-            className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6 items-end rounded-lg p-3 bg-slate-50"
+            className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5 items-end rounded-lg p-3 bg-slate-50"
           >
             <label className="lg:col-span-2">
               Producto
@@ -324,20 +386,6 @@ export default function SolicitudID({
                 defaultValue={0}
                 className={campo}
               />
-            </label>
-            <label>
-              Cantidad física
-              <input
-                type="number"
-                name={"cantidad" + n}
-                min=".0001"
-                step=".0001"
-                className={campo}
-              />
-            </label>
-            <label>
-              Unidad
-              <Unidad nombre={"unidad" + n} />
             </label>
             {n !== 0 && (
               <button
