@@ -1,0 +1,97 @@
+/* Solo el panel montado con este tema y su barra de áreas. */
+.rosa,
+nav:has(+ .rosa) {
+  --color-teal-50: #fce7f0;
+  --color-teal-200: #f7bdd6;
+  --color-teal-500: #ce628e;
+  --color-teal-700: #98365f;
+  --color-teal-800: #802949;
+  --color-teal-900: #68203e;
+  --color-slate-200: #efbcd1;
+  --color-slate-300: #cc87a6;
+  --color-slate-500: #795268;
+  --color-slate-600: #703c55;
+  --color-slate-800: #53243d;
+  color: #492235;
+  accent-color: #98365f;
+}
+
+nav:has(+ .rosa) {
+  background: #ffe1ee;
+  border-color: #edb7cd;
+}
+
+.rosa {
+  min-height: 100vh;
+  background: #fff1f6;
+}
+
+.rosa > section > header {
+  padding: 1rem;
+  border-radius: .75rem;
+  background: #fbd6e6;
+}
+
+.rosa > section > :is(section, form) {
+  background: #ffe6f0;
+}
+
+.rosa > section > div:global(.grid) > div {
+  background: linear-gradient(115deg, #ffd2e4, #ffe4ef);
+  border-left: 4px solid #df82ac;
+}
+
+.rosa > section > div:global(.grid) > div:first-child {
+  background: #f9bfd8;
+  border-left-color: #98365f;
+}
+
+.rosa :is(h2, h3, summary) {
+  color: #702347;
+}
+
+.rosa button:global(.border) {
+  background: #facce0;
+  border-color: #da92b2;
+  color: #65203f;
+}
+
+.rosa button:global(.border):enabled:hover {
+  background: #f5b0cf;
+}
+
+.rosa :is(input, select, textarea):global(.border),
+nav:has(+ .rosa) select {
+  background: #fff6fa;
+  border-color: #c57598;
+  color: #53243d;
+}
+
+.rosa input::placeholder {
+  color: #865972;
+}
+
+.rosa :focus-visible,
+nav:has(+ .rosa) :focus-visible {
+  outline: 2px solid #98365f;
+  outline-offset: 2px;
+}
+
+.rosa :global(.overflow-x-auto):has(> table) {
+  border: 1px solid #efbcd1;
+  border-radius: .6rem;
+  background: #fff5fa;
+}
+
+.rosa thead {
+  background: #f8c4dc;
+  color: #68203e;
+}
+
+.rosa tbody tr:nth-child(even) {
+  background: #ffebf4;
+}
+
+.rosa tbody tr:hover {
+  background: #fbd6e6;
+}
