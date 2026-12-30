@@ -88,8 +88,10 @@ export default function IndicadoresID({
     }
   }
   return (
-    <details>
-      <summary>Solicitudes, indicadores y bitácoras de I+D</summary>
+    <div>
+      <h2 className="text-lg font-semibold">
+        Solicitudes, indicadores y bitácoras de I+D
+      </h2>
       <form className={fila + " mt-4"} onSubmit={consultar}>
         <label>
           Desde
@@ -294,6 +296,6 @@ export default function IndicadoresID({
           </div>
         </div>
       )}
-    </details>
+    </div>
   );
 }

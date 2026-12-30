@@ -192,6 +192,28 @@ test('Solicitudes I+D, equipos, ciclos, CRM y liberación conjunta con IRFM', as
     const [a, b] = grupo.muestras.map((m) => m.id_Muestra);
     const sid = (await lab.detalle(a, i)).data.solicitud_id;
     assert.equal((await id.listar(i)).data[0].id_Muestra, a);
+    const activas = await id.listar(i, '1', {
+      historial: 'false',
+      q: 'Aceite',
+    });
+    assert.deepEqual(
+      activas.data.map((m) => m.id_Muestra),
+      [a, b],
+    );
+    assert.equal(activas.total, 2);
+    const aa = await id.listar(i, '1', {
+      historial: 'false',
+      prioridad: 'AA',
+      q: grupo.muestras[0].no_Muestra,
+    });
+    assert.deepEqual(
+      aa.data.map((m) => m.id_Muestra),
+      [a],
+    );
+    assert.equal(aa.total, 1);
+    assert.equal((await id.listar(i, '1', { historial: 'true' })).total, 0);
+    assert.equal((await id.listar(i, '1', { q: "' OR 1=1 --" })).total, 0);
+    assert.equal((await id.listar(otro, '1', { q: 'Aceite' })).total, 0);
     assert.match(grupo.muestras[1].no_Muestra, /^ID-\d{4}-0002$/);
     assert.ok((await id.ficha(b, v)).ficha_contenido);
     await assert.rejects(lab.detalle(a, otro));
@@ -239,6 +261,16 @@ test('Solicitudes I+D, equipos, ciclos, CRM y liberación conjunta con IRFM', as
     await ejecutar(a, e3, 'iniciar');
     await ejecutar(a, e3, 'terminar');
     await op(a, 'dictamen', { dictamen: 'APROBADO' });
+    assert.ok(
+      (
+        await id.listar(i, '1', { historial: 'false', estado: 'APROBADO' })
+      ).data.some((m) => m.id_Muestra === a),
+    );
+    assert.ok(
+      !(await id.listar(i, '1', { historial: 'true' })).data.some(
+        (m) => m.id_Muestra === a,
+      ),
+    );
     await assert.rejects(lab.reporte(sid, { resumen: 'Antes' }, archivo, i));
     const completar = async (mid) => {
       const [e] = await recibir(mid);
@@ -393,6 +425,16 @@ test('Solicitudes I+D, equipos, ciclos, CRM y liberación conjunta con IRFM', as
     );
     const publicado = (await lab.detalle(simple, v)).data.solicitud_id_lab;
     assert.ok(publicado.liberada_en);
+    assert.ok(
+      (await id.listar(i, '1', { historial: 'true' })).data.some(
+        (m) => m.id_Muestra === simple,
+      ),
+    );
+    assert.ok(
+      !(await id.listar(i, '1', { historial: 'false' })).data.some(
+        (m) => m.id_Muestra === simple,
+      ),
+    );
     await lab.reporte(sinIrfm, { resumen: 'Corrección' }, archivo, i);
     const corregido = (await lab.detalle(simple, v)).data.solicitud_id_lab;
     assert.equal(corregido.reportes.length, 2);
@@ -520,6 +562,48 @@ test('Solicitudes I+D, equipos, ciclos, CRM y liberación conjunta con IRFM', as
       ejecutar(interno, ej, 'ocupar', { equipo_id: equipo.id }),
     );
     await lab.equipo(equipo, i);
+    // El filtrado ocurre antes de paginar. También distingue los cierres históricos
+    // de los dictámenes nuevos que esperan su informe.
+    await p.muestras.createMany({
+      data: Array.from({ length: 51 }, (_, n) => ({
+        no_Muestra: 'PAGINACION-ID-' + String(n).padStart(2, '0'),
+        producto_id,
+        fecha_Toma: new Date(),
+        area_Muestra: 'INVESTIGACION_DESARROLLO',
+        estado_Muestra: 'PENDIENTE',
+      })),
+    });
+    const pag1 = await id.listar(i, '1', {
+      historial: 'false',
+      q: 'PAGINACION-ID-',
+    });
+    const pag2 = await id.listar(i, '2', {
+      historial: 'false',
+      q: 'PAGINACION-ID-',
+    });
+    assert.equal(pag1.total, 51);
+    assert.equal(pag1.data.length, 50);
+    assert.equal(pag2.data.length, 1);
+    assert.equal(pag2.data[0].no_Muestra, 'PAGINACION-ID-50');
+    const fuera = await id.listar(i, '1', {
+      historial: 'false',
+      q: 'PAGINACION-ID-50',
+    });
+    assert.equal(fuera.total, 1);
+    await p.muestras.update({
+      where: { id_Muestra: pag2.data[0].id_Muestra },
+      data: { estado_Muestra: 'APROBADO' },
+    });
+    assert.equal(
+      (await id.listar(i, '1', { historial: 'false', q: 'PAGINACION-ID-50' }))
+        .total,
+      0,
+    );
+    assert.equal(
+      (await id.listar(i, '1', { historial: 'true', q: 'PAGINACION-ID-50' }))
+        .total,
+      1,
+    );
     assert.equal(
       (
         await pg.query(

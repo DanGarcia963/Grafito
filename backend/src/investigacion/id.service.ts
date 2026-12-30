@@ -7,12 +7,12 @@ import { EventsGateway } from '../events.gateway';
 import { TrazabilidadService } from '../trazabilidad/trazabilidad.service';
 import { Usuario } from '../auth/auth.service';
 import { texto, idValido, estandar, metricas, fichaValida, analisisEstructuradoValido, procesamientoEstructuradoValido } from './id.logic';
-const seleccion = {solicitud_id:true,id_cobrable:true,solicitud_id_lab:{select:{folio:true,trabajo:true,liberada_en:true,dictamen:true,prioridad:true}},id_Muestra:true,no_Muestra:true,area_Muestra:true,
+const seleccion = {solicitud_id:true,id_cobrable:true,solicitud_id_lab:{select:{folio:true,trabajo:true,creado_en:true,liberada_en:true,dictamen:true,prioridad:true}},id_Muestra:true,no_Muestra:true,area_Muestra:true,
   crm_oportunidades:{select:{etapa:true}},oportunidad_id:true,estado_Muestra:true,categoria_Muestra:true,etapa_Muestra:true,
  producto_id:true,cliente_id:true,vendedor_id:true,caracterizacion:true,
  id_flujo_estructurado:true,id_analisis_preliminar:true,id_procesamiento:true,id_analisis_final:true,
  cantidad_proyecto:true,unidad_proyecto:true,
- viabilidad_nombre:true,viabilidad_id:true,fecha_recoleccion:true,
+ viabilidad_nombre:true,viabilidad_id:true,fecha_recoleccion:true,registrado_laboratorio_en:true,
  fecha_ingreso_laboratorio:true,ficha_nombre:true,observaciones:true,
  productos_materiales:{select:{nombre_Producto:true}},
  personas_muestras_cliente_idTopersonas:{select:{nombre:true}},
@@ -119,24 +119,48 @@ if (!v) throw new BadRequestException(`Viabilidad no encontrada o inactiva para 
   }
   return {...m,prioridad_id};
  }
- async listar(u:Usuario,paginaEntrada?:string){
+ async listar(u:Usuario,paginaEntrada?:string,filtros:{historial?:string;q?:string;prioridad?:string;estado?:string}={}){
   const pagina=paginaEntrada?idValido(paginaEntrada):1,where=this.filtro(u);
   const resultado=await this.prisma.$transaction(async tx=>{
-   const total=await tx.muestras.count({where});
    if(u.area!=='id'){
+    const total=await tx.muestras.count({where});
     const data=await tx.muestras.findMany({where,select:seleccion,orderBy:{id_Muestra:'desc'},take:50,skip:(pagina-1)*50});
     return {total,data,prioridadPorMuestra:new Map<number,string|null>()};
    }
-   const ids=await tx.$queryRaw<Array<{id_Muestra:number;prioridad:string|null}>>`
-    SELECT m."id_Muestra", o.prioridad::text AS prioridad
-    FROM public.muestras AS m
+   // Un dictamen individual de una solicitud nueva no equivale a su liberación.
+   // Para registros anteriores sin solicitud se conserva el cierre por dictamen.
+   const cerrada=Prisma.sql`(s.liberada_en IS NOT NULL OR (s.id IS NULL AND m."estado_Muestra" IN ('APROBADO','RECHAZADO')))`;
+   const prioridad=Prisma.sql`CASE WHEN m.id_cobrable THEN 'AA' WHEN m.oportunidad_id IS NOT NULL THEN 'A' WHEN s.prioridad='BAJA' THEN 'C' WHEN s.prioridad='MEDIA' THEN 'B' ELSE 'A' END`;
+   const condiciones:Prisma.Sql[]=[Prisma.sql`m."area_Muestra"='INVESTIGACION_DESARROLLO'`];
+   if(filtros.historial==='true')condiciones.push(cerrada);
+   if(filtros.historial==='false')condiciones.push(Prisma.sql`NOT ${cerrada}`);
+   if(filtros.prioridad){
+    if(!['AA','A','B','C'].includes(filtros.prioridad))throw new BadRequestException('Prioridad inválida');
+    condiciones.push(Prisma.sql`(${prioridad})=${filtros.prioridad}`);
+   }
+   if(filtros.estado){
+    if(!Object.values(muestras_estado_Muestra).includes(filtros.estado as muestras_estado_Muestra))throw new BadRequestException('Estado inválido');
+    condiciones.push(Prisma.sql`m."estado_Muestra"::text=${filtros.estado}`);
+   }
+   const q=typeof filtros.q==='string'?filtros.q.trim().slice(0,100):'';
+   if(q)condiciones.push(Prisma.sql`strpos(lower(concat_ws(' ',m."no_Muestra",s.folio,p."nombre_Producto",c.nombre)),lower(${q}::text))>0`);
+   const origen=Prisma.sql`FROM public.muestras AS m
     LEFT JOIN public.crm_oportunidades AS o ON o.id=m.oportunidad_id
     LEFT JOIN public.id_solicitudes AS s ON s.id=m.solicitud_id
-    WHERE m."area_Muestra"='INVESTIGACION_DESARROLLO'
-    ORDER BY (s.liberada_en IS NOT NULL), m.id_cobrable DESC,
-      CASE WHEN m.oportunidad_id IS NOT NULL OR s.prioridad IN ('URGENTE','ALTA') THEN 1
+    LEFT JOIN public.productos_materiales AS p ON p."id_Produc_Mater"=m.producto_id
+    LEFT JOIN public.personas AS c ON c."id_Persona"=m.cliente_id
+    WHERE ${Prisma.join(condiciones,' AND ')}`;
+   const [{total}]=await tx.$queryRaw<Array<{total:number}>>`SELECT count(*)::int AS total ${origen}`;
+   const orden=filtros.historial==='true'
+    ?Prisma.sql`COALESCE(s.liberada_en,s.creado_en,m.registrado_laboratorio_en) DESC,m."id_Muestra" DESC`
+    :filtros.historial==='false'?Prisma.sql`m.id_cobrable DESC,CASE (${prioridad}) WHEN 'A' THEN 1 WHEN 'B' THEN 2 WHEN 'C' THEN 3 ELSE 0 END,COALESCE(s.creado_en,m.registrado_laboratorio_en) ASC,m."id_Muestra" ASC`
+    :Prisma.sql`(s.liberada_en IS NOT NULL), m.id_cobrable DESC,
+       CASE WHEN m.oportunidad_id IS NOT NULL OR s.prioridad IN ('URGENTE','ALTA') THEN 1
        WHEN s.prioridad='MEDIA' THEN 2 WHEN s.prioridad='BAJA' THEN 3 ELSE 4 END,
-      s.creado_en ASC, m."id_Muestra" ASC
+       s.creado_en ASC, m."id_Muestra" ASC`;
+   const ids=await tx.$queryRaw<Array<{id_Muestra:number;prioridad:string|null}>>`
+    SELECT m."id_Muestra",o.prioridad::text AS prioridad ${origen}
+    ORDER BY ${orden}
     LIMIT ${50} OFFSET ${(pagina-1)*50}
    `;
    const registros=ids.length?await tx.muestras.findMany({where:{...where,id_Muestra:{in:ids.map(x=>x.id_Muestra)}},select:seleccion}):[];
