@@ -223,6 +223,9 @@ export function RecursosID({ procesos }: { procesos: any[] }) {
     pedir(ruta + "/catalogo", undefined, "GET")
       .then(setCat)
       .catch((e) => setError(errorTexto(e)));
+  useEffect(() => {
+    void cargar();
+  }, []);
   async function guardar(path: string, body: unknown) {
     setError("");
     setOk("");
@@ -239,12 +242,13 @@ export function RecursosID({ procesos }: { procesos: any[] }) {
     }
   }
   return (
-    <details
-      onToggle={(e) => {
-        if (e.currentTarget.open) void cargar();
-      }}
-    >
-      <summary>Equipos y paquetes de trabajo</summary>
+    <div className="space-y-3">
+      <h2 className="text-lg font-semibold">Equipos y paquetes de trabajo</h2>
+      {!cat && !error && (
+        <p role="status" className="text-sm text-slate-500">
+          Cargando catálogo…
+        </p>
+      )}
       {cat && (
         <fieldset disabled={busy} className="space-y-4 mt-4">
           <details>
@@ -339,7 +343,7 @@ export function RecursosID({ procesos }: { procesos: any[] }) {
       )}
       {error && <p role="alert">{error}</p>}
       {ok && <p role="status">{ok}</p>}
-    </details>
+    </div>
   );
 }
 function Formulacion({
@@ -462,12 +466,12 @@ function Ejecucion({
     pausa = activo("ESPERA"),
     persona = activo("PERSONA");
   return (
-    <article className="rounded-xl border border-slate-700 p-4 space-y-3">
+    <article className="rounded-xl border border-slate-200 p-4 space-y-3">
       <div className="flex flex-wrap justify-between gap-3">
         <b>
           {p.orden}. {p.nombre}
         </b>
-        <span className="text-cyan-400">
+        <span className="text-teal-700">
           {p.fin
             ? "Terminado"
             : pausa
@@ -778,7 +782,7 @@ export default function TrabajoID({
   };
   return (
     <fieldset disabled={busy} className="space-y-4 min-w-0">
-      <div className="rounded-xl border border-cyan-700/60 p-4 space-y-3">
+      <div className="rounded-xl border border-teal-200 bg-teal-50/40 p-4 space-y-3">
         <h3 className="font-semibold">
           {s.folio} · {tipos[s.trabajo]} ·{" "}
           {data.id_cobrable ? "Cobrable · AA" : m.prioridad_id}
