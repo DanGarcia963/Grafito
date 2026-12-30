@@ -263,9 +263,21 @@ export default function IndicadoresID({
                     </td>
                     <td>{tipos[s.trabajo]}</td>
                     <td>
-                      {s.muestras.some((m: any) => m.id_cobrable)
-                        ? "AA"
-                        : s.prioridad}
+                      {Array.from(
+                        new Set(
+                          s.muestras.map((m: any) =>
+                            m.id_cobrable
+                              ? "AA"
+                              : m.oportunidad_id
+                                ? "A"
+                                : s.prioridad === "BAJA"
+                                  ? "C"
+                                  : s.prioridad === "MEDIA"
+                                    ? "B"
+                                    : "A",
+                          ),
+                        ),
+                      ).join(" / ")}
                     </td>
                     <td>{s.muestras.length}</td>
                     <td>

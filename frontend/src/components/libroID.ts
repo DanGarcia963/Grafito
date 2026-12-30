@@ -15,11 +15,11 @@ const fondo = (argb: string): ExcelJS.Fill => ({
 });
 export async function libroID(r: any) {
   const wb = new ExcelJS.Workbook();
-  const resp = await fetch("/brand/us-technologies.png");
+  const resp = await fetch("/brand/bitacora-ust.jpg");
   if (!resp.ok) throw new Error("No se pudo cargar el logotipo de UST");
   const logo = wb.addImage({
     buffer: await resp.arrayBuffer(),
-    extension: "png",
+    extension: "jpeg",
   });
   const hoja = (nombre: string, columnas: string[], principal = false) => {
     const y = principal ? 9 : 3;
@@ -52,17 +52,21 @@ export async function libroID(r: any) {
       bold: true,
       color: { argb: "FF123965" },
     };
-    if (principal) w.addImage(logo, "L2:M6");
+    if (principal)
+      w.addImage(logo, {
+        tl: { col: 14.2, row: 1 },
+        ext: { width: 224, height: 82 },
+      });
     const h = w.getRow(y);
     h.values = columnas;
-    h.height = 35;
+    h.height = principal ? 52 : 35;
     h.eachCell((c, i) => {
       c.fill = fondo("FF00B0F0");
       c.font = {
         bold: true,
         name: "Calibri",
-        size: 11,
-        color: { argb: "FF062A42" },
+        size: principal ? 14 : 11,
+        color: { argb: "FFFFFFFF" },
       };
       c.alignment = {
         horizontal: "center",
@@ -91,7 +95,7 @@ export async function libroID(r: any) {
       "ID LABORATORIO",
       "TIPO DE TRABAJO",
       "TIPO DE ACEITE",
-      "CANTIDAD FÍSICA",
+      "PRIORIDAD",
       "REGISTRO",
       "RECEPCIÓN DE LABORATORIO",
       "INICIO DE ANÁLISIS",
@@ -103,6 +107,10 @@ export async function libroID(r: any) {
       "COBRABLE",
       "COMPROMISO",
       "ENTREGA",
+      "ENVÍO A VENTAS",
+      "MUESTRAS EN SOLICITUD",
+      "OBJETIVO",
+      "ORIGEN DEL CLIENTE",
     ],
     true,
   );
@@ -149,6 +157,7 @@ export async function libroID(r: any) {
     "Unidad",
     "Observaciones",
     "Formulaciones",
+    "Equipo utilizado",
   ]);
   const recursos = hoja("Recursos", [
     "Muestra",
@@ -201,7 +210,19 @@ export async function libroID(r: any) {
       cliente(a),
       s.origen,
       s.trabajo,
-      s.prioridad,
+      unir(
+        s.muestras.map((m: any) =>
+          m.id_cobrable
+            ? "AA"
+            : m.oportunidad_id
+              ? "A"
+              : s.prioridad === "BAJA"
+                ? "C"
+                : s.prioridad === "MEDIA"
+                  ? "B"
+                  : "A",
+        ),
+      ),
       s.objetivo,
       s.muestras.length,
       s.muestras.filter((m: any) => m.id_cobrable).length,
@@ -233,7 +254,15 @@ export async function libroID(r: any) {
         m.no_Muestra,
         s.trabajo,
         m.productos_materiales.nombre_Producto,
-        m.id_cantidad ? m.id_cantidad + " " + m.id_unidad : null,
+        m.id_cobrable
+          ? "AA"
+          : m.oportunidad_id
+            ? "A"
+            : s.prioridad === "BAJA"
+              ? "C"
+              : s.prioridad === "MEDIA"
+                ? "B"
+                : "A",
         fecha(s.creado_en),
         fecha(m.fecha_ingreso_laboratorio),
         fecha(ini),
@@ -247,6 +276,10 @@ export async function libroID(r: any) {
         formula(
           `IF(Q${i}="","Sin plazo",IF(K${i}="","Pendiente",IF(K${i}<=Q${i},"En tiempo","Fuera de plazo")))`,
         ),
+        fecha(s.envio_ventas_en),
+        s.muestras.length,
+        s.objetivo,
+        s.origen,
       ]);
       if (s.compromiso && s.liberada_en)
         row.getCell(18).fill = fondo(
@@ -299,6 +332,11 @@ export async function libroID(r: any) {
                 f.resultado,
             )
             .join("\n"),
+          unir(
+            p.tramos
+              .filter((t: any) => t.tipo === "EQUIPO")
+              .map((t: any) => t.equipo?.nombre),
+          ),
         ]);
         for (const t of p.tramos) {
           const j = recursos.rowCount + 1;

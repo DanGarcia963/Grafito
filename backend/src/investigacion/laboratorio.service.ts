@@ -1,3 +1,4 @@
+import { IrfmService } from '../irfm/irfm.service';
 import {
   BadRequestException,
   ConflictException,
@@ -20,6 +21,7 @@ import { fichaValida, texto, idValido } from './id.logic';
 import {
   Tx,
   trabajos,
+  etapas,
   pasosValidos,
   muestraBase,
   solicitudBase,
@@ -55,10 +57,12 @@ export class LaboratorioIdService {
     private prisma: PrismaService,
     private tiempos: TrazabilidadService,
     private eventos: EventsGateway,
+    private irfm: IrfmService,
   ) {}
-  private async guardar<T>(fn: (tx: Tx) => Promise<T>) {
+  private async guardar<T>(fn: (tx: Tx) => Promise<T>, avisarIrfm = false) {
     const data = await this.prisma.$transaction(fn, { timeout: 30000 });
     this.eventos.notificar('ID_MUESTRA_ACTUALIZADA', {});
+    if (avisarIrfm) this.eventos.notificar('IRFM_ACTUALIZADO', {});
     return { success: true, data };
   }
   async catalogo(u: Usuario) {
@@ -76,6 +80,11 @@ export class LaboratorioIdService {
           : {}),
       },
       orderBy: { nombre_Producto: 'asc' },
+    });
+    const analisis = await this.prisma.irfm_catalogo_analisis.findMany({
+      where: { activo: true },
+      orderBy: { nombre: 'asc' },
+      select: { id: true, nombre: true, metodo: true },
     });
     if (u.area === 'ventas') {
       const clientes = await this.prisma.personas.findMany({
@@ -100,11 +109,12 @@ export class LaboratorioIdService {
         select: { nombre: true, id_Persona: true },
         orderBy: { nombre: 'asc' },
       });
-      return { success: true, clientes, productos };
+      return { success: true, clientes, productos, analisis };
     }
     return {
       success: true,
       productos,
+      analisis,
       personas: await this.prisma.personas.findMany({
         where: laboratorista,
         select: { nombre: true, id_Persona: true },
@@ -159,6 +169,21 @@ export class LaboratorioIdService {
     const total = grupos.reduce((n, g) => n + g.n, 0);
     if (total > 100)
       throw new BadRequestException('Máximo 100 muestras por solicitud');
+    let complemento = b.complemento;
+    if (typeof complemento === 'string') {
+      try {
+        complemento = JSON.parse(complemento);
+      } catch {
+        throw new BadRequestException('Complemento inválido');
+      }
+    }
+    if (
+      complemento &&
+      (!Array.isArray(complemento.analisis) || !complemento.analisis.length)
+    )
+      throw new BadRequestException(
+        'Selecciona al menos un análisis complementario.',
+      );
     const f = file ? fichaValida(file) : null;
     const recoleccion = fecha(b.fecha_recoleccion);
     if (+recoleccion > Date.now())
@@ -235,6 +260,10 @@ export class LaboratorioIdService {
             .filter(Boolean)
             .join(' · ')
         : perfil?.origen_prospecto || opc(b.origen, 180);
+      if (!interno && !origen)
+        throw new BadRequestException(
+          'Indica el origen del cliente. Si está registrado en CRM se recupera automáticamente.',
+        );
       const s = await tx.id_solicitudes.create({
         data: {
           trabajo,
@@ -244,9 +273,15 @@ export class LaboratorioIdService {
           creado_por: u.usuario,
           objetivo: texto(b.objetivo, 4000),
           compromiso: b.compromiso ? fecha(b.compromiso) : null,
-          prioridad:
-            o?.prioridad ??
-            elegir(b.prioridad, ['URGENTE', 'ALTA', 'MEDIA', 'BAJA']),
+          prioridad: o
+            ? 'ALTA'
+            : b.prioridad === 'A'
+              ? 'ALTA'
+              : b.prioridad === 'B'
+                ? 'MEDIA'
+                : b.prioridad === 'C'
+                  ? 'BAJA'
+                  : elegir(b.prioridad, ['URGENTE', 'ALTA', 'MEDIA', 'BAJA']),
         },
       });
       const muestras: { id_Muestra: number; no_Muestra: string | null }[] = [];
@@ -293,6 +328,22 @@ export class LaboratorioIdService {
             select: { id_Muestra: true, no_Muestra: true },
           });
           muestras.push(m);
+          if (complemento) {
+            await this.irfm.crearEnTx(
+              tx,
+              {
+                muestra_id_origen: m.id_Muestra,
+                solicitud_token: 'grupo-id-' + m.id_Muestra,
+                analisis: complemento.analisis,
+                marca: complemento.marca,
+                prioridad: complemento.prioridad ?? 'A',
+                cobrable: false,
+                observaciones: complemento.observaciones,
+              },
+              u,
+              true,
+            );
+          }
           await tx.proceso_tramos.create({
             data: {
               ...ctx(m.id_Muestra),
@@ -314,7 +365,7 @@ export class LaboratorioIdService {
           estado_tecnico: 'PENDIENTE',
         });
       return { folio: s.folio, muestras };
-    });
+    }, !!complemento);
   }
   async detalle(id: number, u: Usuario) {
     const m = await this.prisma.muestras.findFirst({
@@ -332,7 +383,13 @@ export class LaboratorioIdService {
               select: {
                 ...muestraBase,
                 solicitudes_irfm: {
-                  select: { id: true, no_muestra: true, estado: true },
+                  select: {
+                    id: true,
+                    marca: true,
+                    recibido_en: true,
+                    no_muestra: true,
+                    estado: true,
+                  },
                 },
               },
               orderBy: { id_Muestra: 'asc' },
@@ -359,7 +416,18 @@ export class LaboratorioIdService {
     });
     if (!m?.solicitud_id_lab) throw new NotFoundException();
     const s = m.solicitud_id_lab;
-    if (u.area === 'ventas' && !s.liberada_en) s.reportes = [];
+    if (u.area === 'ventas' && !s.liberada_en) {
+      s.reportes = [];
+      for (const r of [m, ...s.muestras])
+        if (cerrada(r.estado_Muestra)) r.estado_Muestra = 'EN_ANALISIS';
+    }
+    const ids = s.muestras.flatMap((x) => x.solicitudes_irfm.map((y) => y.id));
+    const recibidos =
+      ids.length && u.area === 'id'
+        ? await this.prisma.$queryRaw<
+            { muestra_id: number }[]
+          >`SELECT DISTINCT muestra_id FROM irfm_reportes_pdf WHERE muestra_id IN (${Prisma.join(ids)})`
+        : [];
     const comerciales = m.oportunidad_id
       ? await this.prisma.id_reportes_oportunidad.findMany({
           where: {
@@ -392,7 +460,15 @@ export class LaboratorioIdService {
           select: { estado: true, enviado_en: true },
         })
       : null;
-    return { success: true, data: { ...m, comerciales, envio } };
+    return {
+      success: true,
+      data: {
+        ...m,
+        comerciales,
+        envio,
+        pdf_recibidos: recibidos.map((r) => r.muestra_id),
+      },
+    };
   }
   async paquete(b: any, u: Usuario) {
     return this.guardar(async (tx) => {
@@ -511,7 +587,20 @@ export class LaboratorioIdService {
       if (nuevo || accion === 'plan') {
         if (!nuevo && actuales.some((e) => e.inicio))
           throw new ConflictException('El plan ya empezó');
-        const pasos = await pasosValidos(tx, b.pasos);
+        const entrada = lista(b.pasos);
+        const omitidos = entrada
+          .filter((p) => p.omitir === true)
+          .map((p) => ({
+            proceso_id: idValido(p.proceso_id),
+            etapa: elegir(p.etapa, etapas),
+            motivo: texto(p.motivo, 500),
+          }));
+        const pasos = await pasosValidos(
+          tx,
+          entrada
+            .filter((p) => !p.omitir)
+            .map((p) => ({ ...p, asignado_id: null })),
+        );
         if (nuevo) {
           ciclo++;
           if (m.oportunidad_id)
@@ -547,7 +636,7 @@ export class LaboratorioIdService {
                 : null,
           })),
         });
-        datos = { pasos };
+        datos = { pasos, omitidos };
       } else if (accion === 'contratipo') {
         if (s.trabajo !== 'CONTRATIPO')
           throw new ConflictException('Esta muestra no es de contratipo');
@@ -634,6 +723,15 @@ export class LaboratorioIdService {
         const e = actuales.find((x) => x.id === idValido(b.ejecucion_id));
         if (!e) throw new NotFoundException('Ejecución ajena al ciclo');
         const where = { id: e.id };
+        if (
+          e.inicio &&
+          e.ejecutor_id &&
+          e.ejecutor_id !== u.personaId &&
+          accion !== 'validar'
+        )
+          throw new ForbiddenException(
+            'Solo el laboratorista que tomó el trabajo puede modificar su ejecución.',
+          );
         const tramo = (tipo: string) =>
           e.tramos.find((t) => t.tipo === tipo && !t.fin);
         const abrir = (tipo: string, equipo_id?: number, motivo?: string) =>
@@ -653,8 +751,28 @@ export class LaboratorioIdService {
             where: { ejecucion_id: e.id, tipo, fin: null },
             data: { fin: ahora },
           });
+        const ocuparEquipo = async (id: number) => {
+          await tx.$queryRaw`SELECT id FROM id_equipos WHERE id=${id} FOR UPDATE`;
+          const eq = await tx.id_equipos.findUnique({ where: { id } });
+          if (
+            !eq ||
+            eq.estado !== 'DISPONIBLE' ||
+            !eq.procesos.includes(e.proceso_id) ||
+            (await tx.id_ejecuciones_tramos.count({
+              where: { equipo_id: id, fin: null },
+            })) >= eq.capacidad
+          )
+            throw new ConflictException(
+              'Equipo no compatible, ocupado o fuera de servicio',
+            );
+          await abrir('EQUIPO', id);
+        };
         if (accion === 'asignar' && !e.inicio) {
           const asignado_id = idValido(b.asignado_id);
+          if (asignado_id !== u.personaId)
+            throw new ForbiddenException(
+              'Cada laboratorista toma sus propios trabajos.',
+            );
           if (
             !(await tx.personas.count({
               where: { ...laboratorista, id_Persona: asignado_id },
@@ -670,10 +788,25 @@ export class LaboratorioIdService {
               inicio: ahora,
               inicio_por: u.usuario,
               ejecutor_id: u.personaId,
-              asignado_id: e.asignado_id ?? u.personaId,
+              asignado_id: u.personaId,
             },
           });
           await abrir('PERSONA');
+          const compatibles = await tx.id_equipos.findMany({
+            where: { procesos: { has: e.proceso_id } },
+            select: { id: true },
+          });
+          const instrumento = b.equipo_id
+            ? idValido(b.equipo_id)
+            : compatibles.length === 1
+              ? compatibles[0].id
+              : null;
+          if (!instrumento && compatibles.length > 1)
+            throw new BadRequestException(
+              'Elige con qué equipo harás el análisis.',
+            );
+          if (instrumento) await ocuparEquipo(instrumento);
+          datos = { equipo_id: instrumento };
           await tx.muestras.update({
             where: { id_Muestra: mid },
             data: { estado_Muestra: 'EN_ANALISIS' },
@@ -739,6 +872,14 @@ export class LaboratorioIdService {
         ) {
           await cerrar('PERSONA');
         } else if (accion === 'reanudar' && !tramo('PERSONA')) {
+          const ultimo = e.tramos.filter((t) => t.tipo === 'EQUIPO').at(-1);
+          if (
+            !tramo('EQUIPO') &&
+            ultimo?.equipo_id &&
+            tramo('ESPERA') &&
+            ultimo.fin?.getTime() === tramo('ESPERA')?.inicio.getTime()
+          )
+            await ocuparEquipo(ultimo.equipo_id);
           await cerrar('ESPERA');
           await abrir('PERSONA');
         } else if (
@@ -747,20 +888,7 @@ export class LaboratorioIdService {
           !tramo('EQUIPO')
         ) {
           const id = idValido(b.equipo_id);
-          await tx.$queryRaw`SELECT id FROM id_equipos WHERE id=${id} FOR UPDATE`;
-          const eq = await tx.id_equipos.findUnique({ where: { id } });
-          if (
-            !eq ||
-            eq.estado !== 'DISPONIBLE' ||
-            !eq.procesos.includes(e.proceso_id) ||
-            (await tx.id_ejecuciones_tramos.count({
-              where: { equipo_id: id, fin: null },
-            })) >= eq.capacidad
-          )
-            throw new ConflictException(
-              'Equipo no compatible, ocupado o fuera de servicio',
-            );
-          await abrir('EQUIPO', id);
+          await ocuparEquipo(id);
           datos = { equipo_id: id };
         } else if (
           accion === 'desocupar' &&
@@ -877,7 +1005,7 @@ export class LaboratorioIdService {
         });
       else await liberar(tx, [id], 'CONCLUIDO', u.usuario);
       return reporte;
-    });
+    }, true);
   }
   async documento(id: number, u: Usuario) {
     const d = await this.prisma.id_reportes_solicitud.findFirst({
@@ -963,9 +1091,38 @@ export class LaboratorioIdService {
         },
       },
     });
+    const envios = await this.prisma.id_envios.findMany({
+      where: {
+        estado: 'ENVIADO',
+        solicitud_id: { in: solicitudes.map((x) => x.id) },
+      },
+      orderBy: { enviado_en: 'desc' },
+      select: { solicitud_id: true, enviado_en: true },
+    });
+    const envio = new Map(
+      envios
+        .slice()
+        .reverse()
+        .map((e) => [e.solicitud_id, e.enviado_en]),
+    );
+    const porOportunidad = new Map(
+      solicitudes.flatMap((s) =>
+        s.muestras[0]?.oportunidad_id && envio.has(s.id)
+          ? [[s.muestras[0].oportunidad_id, envio.get(s.id)] as const]
+          : [],
+      ),
+    );
     return {
       success: true,
-      solicitudes,
+      solicitudes: solicitudes.map((s) => {
+        const op = s.muestras[0]?.oportunidad_id,
+          fecha = envio.get(s.id) ?? (op ? porOportunidad.get(op) : null);
+        return {
+          ...s,
+          envio_ventas_en:
+            s.liberada_en && fecha && fecha >= s.liberada_en ? fecha : null,
+        };
+      }),
       ...resumir(solicitudes, equipos, inicio, fin, Number(q.horas)),
     };
   }

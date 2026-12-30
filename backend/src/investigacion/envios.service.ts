@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import {
   Injectable,
   Logger,
@@ -97,37 +98,77 @@ export class EnviosIdService implements OnModuleInit, OnModuleDestroy {
           });
           continue;
         }
-        const destinatario = correoVendedorConfigurado(m.vendedor_id);
-        if (!destinatario)
+        const destinatario =
+          correoVendedorConfigurado(m.vendedor_id) ||
+          (
+            await p.crm_perfiles_comerciales.findUnique({
+              where: { persona_id: m.vendedor_id },
+              select: { correo: true },
+            })
+          )?.correo?.trim();
+        if (!destinatario || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(destinatario))
           throw new Error('Falta el correo configurado del vendedor');
         const contenido = reporte?.contenido ?? independiente!.contenido;
         const nombre =
           reporte?.nombre_archivo ?? independiente?.nombre ?? 'ID.pdf';
-        const adicionales = await p.$queryRaw<
-          { nombre: string; contenido: Uint8Array }[]
-        >`
-     SELECT DISTINCT ON (i.id) d.nombre,d.contenido FROM irfm_reportes_pdf d
-     JOIN irfm_muestras i ON i.id=d.muestra_id JOIN muestras m ON m."id_Muestra"=i.muestra_id_origen
-     WHERE i.estado='LIBERADA' AND i.vendedor_id=${m.vendedor_id}
-      AND (m.solicitud_id=${s.id} OR (m.oportunidad_id=${op}::int AND m.solicitud_id IS NOT NULL))
-     ORDER BY i.id,d.version DESC`;
-        const adjuntos = [{ nombre, contenido }, ...adicionales].map(
-          (d, j) => ({
+        if (!contenido) throw new Error('Falta el PDF de I+D');
+        const ids = envio.documentos_irfm;
+        const adicionales = ids.length
+          ? await p.$queryRaw<
+              { id: number; nombre: string; tamano: number; marca: string }[]
+            >`
+         SELECT d.id,d.nombre,d.tamano,i.marca FROM irfm_reportes_pdf d JOIN irfm_muestras i ON i.id=d.muestra_id
+         JOIN muestras m ON m."id_Muestra"=i.muestra_id_origen
+         WHERE i.estado='LIBERADA' AND i.vendedor_id=${m.vendedor_id}
+         AND (m.solicitud_id=${s.id} OR (m.oportunidad_id=${op}::int AND m.solicitud_id IS NOT NULL))
+         AND d.id IN (${Prisma.join(ids)}) ORDER BY d.id`
+          : [];
+        if (adicionales.length !== ids.length)
+          throw new Error('Faltan documentos liberados');
+        // Cada adjunto se lee solamente en el lote que se va a entregar.
+        const partes = separarInformes([
+          { id: 0, nombre: 'ID-' + nombre, tamano: contenido.byteLength },
+          ...adicionales.map((d) => ({
             ...d,
-            nombre: (j ? 'IRFM-' + j + '-' : 'ID-') + d.nombre,
-            mime: 'application/pdf',
-          }),
-        );
-        const incluir =
-          adjuntos.reduce((n, a) => n + a.contenido.byteLength, 0) <= 10000000;
-        const texto = `Se liberaron los resultados de ${s.folio}. ${incluir ? 'Encontrarás los informes adjuntos.' : 'Por el tamaño de los archivos, descarga los informes en SIU.'} Consulta los ${adjuntos.length} documentos en Ventas, I+D y servicio técnico.`;
-        await this.mail.enviar({
-          destinatario,
-          asunto: 'Resultados de laboratorio · ' + s.folio,
-          texto,
-          html: '<p>' + escaparHtmlCorreo(texto) + '</p>',
-          adjuntos: incluir ? adjuntos : [],
-        });
+            nombre: d.marca + '-' + d.id + '-' + d.nombre,
+          })),
+        ]);
+        for (let n = envio.partes_enviadas; n < partes.length; n++) {
+          const adjuntos = [];
+          for (const doc of partes[n]) {
+            const bytes =
+              doc.id === 0
+                ? contenido
+                : (
+                    await p.$queryRaw<
+                      { contenido: Uint8Array }[]
+                    >`SELECT contenido FROM irfm_reportes_pdf WHERE id=${doc.id}`
+                  )[0]?.contenido;
+            if (!bytes) throw new Error('Documento no disponible');
+            adjuntos.push({
+              nombre: doc.nombre,
+              contenido: bytes,
+              mime: 'application/pdf',
+            });
+          }
+          const etiqueta =
+            partes.length === 1 ? '' : ` · Parte ${n + 1} de ${partes.length}`;
+          const texto = `Se liberaron los resultados de ${s.folio}${etiqueta}. Los documentos se adjuntan y están disponibles en SIU, en Ventas, I+D y servicio técnico.`;
+          await this.mail.enviar({
+            destinatario,
+            asunto: 'Resultados de laboratorio · ' + s.folio + etiqueta,
+            texto,
+            html: '<p>' + escaparHtmlCorreo(texto) + '</p>',
+            adjuntos,
+          });
+          await p.id_envios.update({
+            where: { id },
+            data: {
+              partes_enviadas: n + 1,
+              siguiente: new Date(Date.now() + 300000),
+            },
+          });
+        }
         const ahora = new Date();
         await p.$transaction(async (tx) => {
           await tx.id_envios.update({
@@ -159,4 +200,18 @@ export class EnviosIdService implements OnModuleInit, OnModuleDestroy {
       }
     }
   }
+}
+
+export function separarInformes<T extends { tamano: number }>(documentos: T[]) {
+  const partes: T[][] = [];
+  let bytes = 0;
+  for (const doc of documentos) {
+    if (!partes.length || bytes + doc.tamano > 10 * 1024 * 1024) {
+      partes.push([]);
+      bytes = 0;
+    }
+    partes[partes.length - 1].push(doc);
+    bytes += doc.tamano;
+  }
+  return partes;
 }

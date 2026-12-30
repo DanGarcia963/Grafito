@@ -130,6 +130,36 @@ export async function liberar(
 ) {
   if (!ids.length) return;
   const ahora = new Date();
+  // El PDF se recibe antes de la liberación. Ambos laboratorios se hacen
+  // visibles en la misma transacción y comparten el instante de entrega.
+  const listos = await tx.irfm_muestras.findMany({
+    where: {
+      estado: 'LISTA_LIBERACION',
+      muestra_origen: { is: { solicitud_id: { in: ids } } },
+    },
+    select: { id: true },
+  });
+  if (listos.length) {
+    const claves = listos.map((m) => m.id);
+    await tx.irfm_muestras.updateMany({
+      where: { id: { in: claves } },
+      data: { estado: 'LIBERADA', liberado_en: ahora },
+    });
+    await tx.proceso_tramos.updateMany({
+      where: { entidad: 'MUESTRA_IRFM', entidad_id: { in: claves }, fin: null },
+      data: { fin: ahora, activo: null },
+    });
+    await tx.proceso_eventos.createMany({
+      data: claves.map((entidad_id) => ({
+        entidad: 'MUESTRA_IRFM',
+        entidad_id,
+        fecha: ahora,
+        ciclo: 1,
+        accion: 'LIBERADA',
+        detalle: JSON.stringify({ usuario, automatica: true, conjunta: true }),
+      })),
+    });
+  }
   await tx.id_solicitudes.updateMany({
     where: { id: { in: ids }, liberada_en: null },
     data: { liberada_en: ahora },
@@ -164,11 +194,17 @@ export async function liberar(
           orderBy: { version: 'desc' },
           select: { id: true },
         });
+    const complementos = await tx.$queryRaw<{ id: number }[]>`
+     SELECT DISTINCT ON (i.id) d.id FROM irfm_reportes_pdf d
+      JOIN irfm_muestras i ON i.id=d.muestra_id JOIN muestras origen ON origen."id_Muestra"=i.muestra_id_origen
+      WHERE i.estado='LIBERADA' AND origen.solicitud_id IN (${Prisma.join(ids)})
+      ORDER BY i.id,d.version DESC`;
     await tx.id_envios.create({
       data: {
         solicitud_id: m.solicitud_id,
         comercial: !!m.oportunidad_id,
         reporte_id: reporte.id,
+        documentos_irfm: complementos.map((x) => x.id),
       },
     });
   }

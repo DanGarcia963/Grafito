@@ -1,6 +1,6 @@
 "use client";
 import { FormEvent, useState, useEffect } from "react";
-import { apiFetch, API_URL, pedir } from "@/utils/api";
+import { apiFetch, API_URL, pedir, sesionActual } from "@/utils/api";
 import {
   ruta,
   tipos,
@@ -19,7 +19,8 @@ import { descargarCrm } from "./CrmReportes";
 type Paso = {
   proceso_id: string | number;
   etapa: string;
-  asignado_id?: string | number;
+  omitir?: boolean;
+  motivo?: string;
 };
 type Accion = (accion: string, datos?: Record<string, unknown>) => void;
 const etapas = ["PRELIMINAR", "PROCESAMIENTO", "FINAL"];
@@ -31,18 +32,6 @@ const estado = (m: any) =>
   m.estado_Muestra === "PENDIENTE" && m.fecha_ingreso_laboratorio
     ? "RECIBIDA"
     : m.estado_Muestra.replaceAll("_", " ");
-function Asignar({ cat, valor }: { cat: any; valor?: number }) {
-  return (
-    <select name="asignado_id" className={campo} defaultValue={valor || ""}>
-      <option value="">Quien inicie el análisis</option>
-      {cat.personas.map((p: any) => (
-        <option key={p.id_Persona} value={p.id_Persona}>
-          {p.nombre}
-        </option>
-      ))}
-    </select>
-  );
-}
 function Plan({
   cat,
   tipo,
@@ -56,11 +45,12 @@ function Plan({
   guardar: (pasos: Paso[], form: Record<string, unknown>) => void;
   editar?: boolean;
 }) {
-  const [lista, setLista] = useState<Paso[]>(inicial),
-    [paquete, setPaquete] = useState<any>(null);
   const opciones = cat.paquetes.filter(
     (p: any) => editar || (p.activo && p.trabajo === tipo),
   );
+  const predeterminado = !editar && !inicial.length ? opciones[0] : null;
+  const [lista, setLista] = useState<Paso[]>(predeterminado?.pasos || inicial),
+    [paquete, setPaquete] = useState<any>(predeterminado);
   function elegir(id: string) {
     const p = opciones.find((p: any) => p.id === Number(id));
     setPaquete(p);
@@ -176,19 +166,22 @@ function Plan({
               </label>
               {!editar && (
                 <label>
-                  Responsable
-                  <select
-                    value={p.asignado_id || ""}
-                    className={campo}
-                    onChange={(e) => cambiar({ asignado_id: e.target.value })}
-                  >
-                    <option value="">Quien lo inicie</option>
-                    {cat.personas.map((x: any) => (
-                      <option key={x.id_Persona} value={x.id_Persona}>
-                        {x.nombre}
-                      </option>
-                    ))}
-                  </select>
+                  <input
+                    type="checkbox"
+                    checked={!p.omitir}
+                    onChange={(e) => cambiar({ omitir: !e.target.checked })}
+                  />{" "}
+                  Aplica
+                  {p.omitir && (
+                    <input
+                      className={campo}
+                      value={p.motivo || ""}
+                      required
+                      maxLength={500}
+                      placeholder="Motivo de no aplicar"
+                      onChange={(e) => cambiar({ motivo: e.target.value })}
+                    />
+                  )}
                 </label>
               )}
               <button
@@ -212,7 +205,7 @@ function Plan({
           >
             + Agregar paso
           </button>
-          <button disabled={!lista.length} className={boton}>
+          <button disabled={!lista.some((p) => !p.omitir)} className={boton}>
             {editar ? "Guardar paquete" : "Guardar plan"}
           </button>
         </div>
@@ -461,6 +454,10 @@ function Ejecucion({
   const accion: Accion = (a, b) => operar(a, { ...b, ejecucion_id: p.id });
   const activo = (tipo: string) =>
     p.tramos.find((t: any) => !t.fin && t.tipo === tipo);
+  const compatibles = cat.equipos.filter((eq: any) =>
+    eq.procesos.includes(p.proceso_id),
+  );
+  const propio = !p.ejecutor_id || p.ejecutor_id === sesionActual()?.personaId;
   const equipo = activo("EQUIPO"),
     pausa = activo("ESPERA"),
     persona = activo("PERSONA");
@@ -490,18 +487,31 @@ function Ejecucion({
         {p.estandar_segundos ? p.estandar_segundos / 60 + " min" : "—"}
       </p>
       {!p.inicio && !cerrado && (
-        <form className={fila} onSubmit={(e) => accion("asignar", campos(e))}>
-          <label>
-            Asignar a<Asignar cat={cat} valor={p.asignado_id} />
-          </label>
-          <button>Asignar</button>
-          <button
-            type="button"
-            className={boton}
-            disabled={!p.disponible_desde}
-            onClick={() => accion("iniciar")}
-          >
-            Iniciar
+        <form className={fila} onSubmit={(e) => accion("iniciar", campos(e))}>
+          {compatibles.length > 0 ? (
+            <label>
+              Equipo
+              <select
+                className={campo}
+                name="equipo_id"
+                required
+                defaultValue={compatibles.length === 1 ? compatibles[0].id : ""}
+              >
+                {compatibles.length > 1 && (
+                  <option value="">Seleccionar equipo</option>
+                )}
+                {compatibles.map((eq: any) => (
+                  <option key={eq.id} value={eq.id}>
+                    {eq.codigo} · {eq.nombre} · {eq.estado}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <small>Sin equipo asociado en el catálogo</small>
+          )}
+          <button className={boton} disabled={!p.disponible_desde}>
+            Tomar e iniciar
           </button>
         </form>
       )}
@@ -511,7 +521,7 @@ function Ejecucion({
           {p.observaciones} {p.resultado} {p.valor} {p.unidad}
         </p>
       )}
-      {!cerrado && p.inicio && !p.fin && (
+      {!cerrado && propio && p.inicio && !p.fin && (
         <>
           <div className={fila}>
             {persona ? (
@@ -527,50 +537,10 @@ function Ejecucion({
               </form>
             ) : (
               <button onClick={() => accion("reanudar")}>
-                Reanudar intervención
+                Reanudar actividad
               </button>
             )}
-            {equipo ? (
-              <>
-                <span>{equipo.equipo.nombre}</span>
-                {persona && (
-                  <>
-                    <button onClick={() => accion("autonomo")}>
-                      Dejar equipo trabajando solo
-                    </button>
-                    <button onClick={() => accion("desocupar")}>
-                      Liberar equipo
-                    </button>
-                  </>
-                )}
-              </>
-            ) : (
-              persona && (
-                <form
-                  className={fila}
-                  onSubmit={(e) => accion("ocupar", campos(e))}
-                >
-                  <label>
-                    Equipo
-                    <select className={campo} required name="equipo_id">
-                      <option value="">Selecciona equipo</option>
-                      {cat.equipos
-                        .filter((x: any) => x.procesos.includes(p.proceso_id))
-                        .map((x: any) => (
-                          <option
-                            key={x.id}
-                            value={x.id}
-                            disabled={x.estado !== "DISPONIBLE"}
-                          >
-                            {x.codigo} · {x.nombre} · {x.estado}
-                          </option>
-                        ))}
-                    </select>
-                  </label>
-                  <button>Ocupar equipo</button>
-                </form>
-              )
-            )}
+            {equipo && <span>Equipo · {equipo.equipo.nombre}</span>}
           </div>
           {!pausa && (
             <form
@@ -811,14 +781,12 @@ export default function TrabajoID({
       <div className="rounded-xl border border-cyan-700/60 p-4 space-y-3">
         <h3 className="font-semibold">
           {s.folio} · {tipos[s.trabajo]} ·{" "}
-          {data.id_cobrable ? "Cobrable · AA" : s.prioridad}
+          {data.id_cobrable ? "Cobrable · AA" : m.prioridad_id}
         </h3>
         <p>{s.objetivo}</p>
         <p>{data.observaciones}</p>
         <p>
-          Origen · {s.origen || "—"} &nbsp; Cantidad física ·{" "}
-          {data.id_cantidad || "—"} {data.id_unidad} &nbsp; Compromiso ·{" "}
-          {hora(s.compromiso)}
+          Origen · {s.origen || "—"} &nbsp; Compromiso · {hora(s.compromiso)}
         </p>
         <div className={fila}>
           {s.muestras.map((x: any) => (
@@ -837,7 +805,7 @@ export default function TrabajoID({
               " · " +
               hora(s.liberada_en)
             : s.dictamen === "ESPERA_IRFM"
-              ? "Reporte de I+D recibido · esperando a IRFM"
+              ? "Reporte de I+D recibido · en espera de informes complementarios"
               : fin
                 ? "Dictámenes completos · falta el PDF de I+D"
                 : "Pendiente de dictámenes"}
@@ -859,12 +827,20 @@ export default function TrabajoID({
           )}
         {complementos.map((x: any) => (
           <div key={x.id}>
-            IRFM · {x.no_muestra} ·{" "}
-            {x.estado === "LIBERADA" ? "PDF recibido" : x.estado}
+            {x.marca} · {x.no_muestra} · Recepción {hora(x.recibido_en)} ·{" "}
+            {x.estado === "LIBERADA"
+              ? "Liberada"
+              : data.pdf_recibidos?.includes(x.id)
+                ? "PDF recibido · espera conjunta"
+                : x.estado}
             {(lab || s.liberada_en) && (
               <IrfmReportesPdf
                 id={x.id}
-                estado={x.estado}
+                estado={
+                  lab && data.pdf_recibidos?.includes(x.id)
+                    ? "LIBERADA"
+                    : x.estado
+                }
                 editar={false}
                 onActualizado={() => {}}
               />
@@ -920,7 +896,7 @@ export default function TrabajoID({
                   key={ciclo + ":" + lista.length}
                   cat={cat}
                   tipo={s.trabajo}
-                  inicial={lista}
+                  inicial={cerrado ? [] : lista}
                   guardar={(pasos) =>
                     operar(cerrado ? "nuevo-ciclo" : "plan", { pasos })
                   }

@@ -111,6 +111,14 @@ if (!v) throw new BadRequestException(`Viabilidad no encontrada o inactiva para 
    await this.tiempos.evento(tx,this.ctx(m.id_Muestra),1,'REGISTRO_VENTAS',{usuario:u.usuario,fechaRecoleccionDeclarada:recoleccion.toISOString()});return m;
   });this.avisar(result.id_Muestra);return {success:true,data:result};
  }
+ private vista(m:Prisma.muestrasGetPayload<{select:typeof seleccion}>,u:Usuario){
+  const prioridad_id=m.id_cobrable?'AA':m.oportunidad_id?'A':m.solicitud_id_lab?.prioridad==='BAJA'?'C':m.solicitud_id_lab?.prioridad==='MEDIA'?'B':'A';
+  if(u.area==='ventas'&&m.solicitud_id){
+    m.id_ejecuciones=[];
+    if(!m.solicitud_id_lab?.liberada_en&&['APROBADO','RECHAZADO'].includes(m.estado_Muestra))m.estado_Muestra='EN_ANALISIS';
+  }
+  return {...m,prioridad_id};
+ }
  async listar(u:Usuario,paginaEntrada?:string){
   const pagina=paginaEntrada?idValido(paginaEntrada):1,where=this.filtro(u);
   const resultado=await this.prisma.$transaction(async tx=>{
@@ -120,18 +128,15 @@ if (!v) throw new BadRequestException(`Viabilidad no encontrada o inactiva para 
     return {total,data,prioridadPorMuestra:new Map<number,string|null>()};
    }
    const ids=await tx.$queryRaw<Array<{id_Muestra:number;prioridad:string|null}>>`
-    SELECT m."id_Muestra", COALESCE(o.prioridad::text,s.prioridad) AS prioridad
+    SELECT m."id_Muestra", o.prioridad::text AS prioridad
     FROM public.muestras AS m
     LEFT JOIN public.crm_oportunidades AS o ON o.id=m.oportunidad_id
     LEFT JOIN public.id_solicitudes AS s ON s.id=m.solicitud_id
     WHERE m."area_Muestra"='INVESTIGACION_DESARROLLO'
-    ORDER BY (s.liberada_en IS NOT NULL), m.id_cobrable DESC, CASE COALESCE(o.prioridad::text,s.prioridad)
-     WHEN 'URGENTE' THEN 0
-     WHEN 'ALTA' THEN 1
-     WHEN 'MEDIA' THEN 2
-     WHEN 'BAJA' THEN 3
-     ELSE 4
-    END ASC, m."id_Muestra" DESC
+    ORDER BY (s.liberada_en IS NOT NULL), m.id_cobrable DESC,
+      CASE WHEN m.oportunidad_id IS NOT NULL OR s.prioridad IN ('URGENTE','ALTA') THEN 1
+       WHEN s.prioridad='MEDIA' THEN 2 WHEN s.prioridad='BAJA' THEN 3 ELSE 4 END,
+      s.creado_en ASC, m."id_Muestra" ASC
     LIMIT ${50} OFFSET ${(pagina-1)*50}
    `;
    const registros=ids.length?await tx.muestras.findMany({where:{...where,id_Muestra:{in:ids.map(x=>x.id_Muestra)}},select:seleccion}):[];
@@ -141,9 +146,9 @@ if (!v) throw new BadRequestException(`Viabilidad no encontrada o inactiva para 
    const data=ids.flatMap(({id_Muestra})=>{const muestra=porId.get(id_Muestra);return muestra?[muestra]:[];});
    return {total,data,prioridadPorMuestra};
   });
-  return {success:true,total:resultado.total,pagina,data:resultado.data.map(m=>({...m,...(u.area==='id'?{prioridad_oportunidad:resultado.prioridadPorMuestra.get(m.id_Muestra)??null}:{}),procesos_id:m.id_ejecuciones.map(p=>({...p,...metricas(p)}))}))};
+  return {success:true,total:resultado.total,pagina,data:resultado.data.map(m=>({...this.vista(m,u),...(u.area==='id'?{prioridad_oportunidad:resultado.prioridadPorMuestra.get(m.id_Muestra)??null}:{}),procesos_id:m.id_ejecuciones.map(p=>({...p,...metricas(p)}))}))};
  }
- async detalle(id:number,u:Usuario){const m=await this.muestra(this.prisma,id,u);return {success:true,data:{...m,procesos_id:m.id_ejecuciones.map(p=>({...p,...metricas(p)})),eventos:await this.prisma.proceso_eventos.findMany({where:{entidad:'MUESTRA_ID',entidad_id:id},orderBy:{id:'desc'},take:500})}};}
+ async detalle(id:number,u:Usuario){const m=await this.muestra(this.prisma,id,u);return {success:true,data:{...this.vista(m,u),procesos_id:m.id_ejecuciones.map(p=>({...p,...metricas(p)})),eventos:m.solicitud_id&&u.area==='ventas'?[]:await this.prisma.proceso_eventos.findMany({where:{entidad:'MUESTRA_ID',entidad_id:id},orderBy:{id:'desc'},take:500})}};}
  async ficha(id:number,u:Usuario){const m=await this.muestra(this.prisma,id,u);const f=await this.prisma.muestras.findFirst({where:{...(m.solicitud_id?{solicitud_id:m.solicitud_id,ficha_contenido:{not:null}}:{id_Muestra:id}),...this.filtro(u)},select:{ficha_contenido:true,ficha_nombre:true,ficha_mime:true}});if(!f?.ficha_contenido)throw new NotFoundException('Sin ficha técnica');return f;}
  async planificar(id:number,body:any,u:Usuario){
   if(!Array.isArray(body?.procesos)||!body.procesos.length||body.procesos.length>50)throw new BadRequestException('Selecciona entre 1 y 50 procesos en orden');
